@@ -606,6 +606,9 @@ class ClientFeatureItemResponse(BaseModel):
     status: str
     priority: str
     price: Optional[float] = None
+    default_price: Optional[float] = None
+    custom_price: Optional[float] = None
+    quantity: int = 1
     target_date: Optional[date] = None
 
 

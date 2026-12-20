@@ -115,10 +115,27 @@ export const ClientWorkspacePage: React.FC = () => {
     setSearchParams({ tab }, { replace: true });
   };
 
+  const getFeatureSavings = (feat: ClientWorkspaceData['features'][number]) => {
+    if (feat.price == null || feat.custom_price == null) return null;
+    const qty = feat.quantity && feat.quantity > 0 ? feat.quantity : 1;
+    const defaultTotal = Number(feat.default_price ?? feat.price) * qty;
+    const diff = defaultTotal - Number(feat.price);
+    if (diff < 0.5) return null;
+    return { defaultTotal, diff };
+  };
+
   const approvedTotal = (data?.features ?? []).reduce(
     (acc, f) => acc + Number(f.price ?? 0),
     0
   );
+  const approvedDefaultTotal = (data?.features ?? []).reduce((acc, f) => {
+    const savings = getFeatureSavings(f);
+    return acc + (savings ? savings.defaultTotal : Number(f.price ?? 0));
+  }, 0);
+  const totalSaved = (data?.features ?? []).reduce((acc, f) => {
+    const savings = getFeatureSavings(f);
+    return acc + (savings ? savings.diff : 0);
+  }, 0);
 
   const clientInitials = (data?.client_name || 'CL')
     .split(' ')
@@ -220,9 +237,21 @@ export const ClientWorkspacePage: React.FC = () => {
                   </p>
                 </div>
                 {data.include_itemized_in_client_view && (
-                  <span className="font-title text-title-md text-primary tabular-nums">
-                    {formatCurrency(approvedTotal, data.currency)} Total
-                  </span>
+                  <div className="flex flex-col items-end gap-0.5 tabular-nums">
+                    <span className="font-title text-title-md text-primary">
+                      {formatCurrency(approvedTotal, data.currency)} Total
+                    </span>
+                    {totalSaved >= 0.5 && (
+                      <div className="flex items-center gap-1.5 text-label-sm font-label">
+                        <span className="line-through text-on-surface-variant">
+                          {formatCurrency(approvedDefaultTotal, data.currency)}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-sm bg-success-container text-on-success-container">
+                          Save {formatCurrency(totalSaved, data.currency)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 )}
               </header>
 
@@ -232,38 +261,58 @@ export const ClientWorkspacePage: React.FC = () => {
                 </div>
               ) : (
                 <ul className="divide-y divide-outline-variant">
-                  {data.features.map((feat) => (
-                    <li
-                      key={feat.id}
-                      className="px-gutter-lg sm:px-gutter-xl py-gutter-md flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
-                    >
-                      <div className="flex items-center gap-gutter-md min-w-0">
-                        {feat.status === 'completed' ? (
-                          <CheckCircle2 className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
-                        ) : feat.status === 'in_progress' || feat.status === 'under_review' ? (
-                          <Disc className="w-4 h-4 text-secondary shrink-0" aria-hidden="true" />
-                        ) : (
-                          <Circle className="w-4 h-4 text-on-surface-variant shrink-0" aria-hidden="true" />
-                        )}
-                        <div className="min-w-0">
-                          <p className="font-title text-title-sm text-on-surface">{feat.title}</p>
-                          {feat.target_date && (
-                            <p className="text-body-sm text-on-surface-variant tabular-nums">
-                              Est. completion: {formatShortDate(feat.target_date)}
-                            </p>
+                  {data.features.map((feat) => {
+                    const savings = getFeatureSavings(feat);
+                    return (
+                      <li
+                        key={feat.id}
+                        className="px-gutter-lg sm:px-gutter-xl py-gutter-md flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
+                      >
+                        <div className="flex items-center gap-gutter-md min-w-0">
+                          {feat.status === 'completed' ? (
+                            <CheckCircle2 className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
+                          ) : feat.status === 'in_progress' || feat.status === 'under_review' ? (
+                            <Disc className="w-4 h-4 text-secondary shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Circle className="w-4 h-4 text-on-surface-variant shrink-0" aria-hidden="true" />
                           )}
+                          <div className="min-w-0">
+                            <p className="font-title text-title-sm text-on-surface">{feat.title}</p>
+                            {feat.target_date && (
+                              <p className="text-body-sm text-on-surface-variant tabular-nums">
+                                Est. completion: {formatShortDate(feat.target_date)}
+                              </p>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center justify-between sm:justify-end gap-gutter-md w-full sm:w-auto pl-7 sm:pl-0 shrink-0">
-                        {data.include_itemized_in_client_view && feat.price != null && (
-                          <span className="font-title text-title-sm text-on-surface tabular-nums">
-                            {formatCurrency(feat.price, data.currency)}
-                          </span>
-                        )}
-                        <StatusBadge value={feat.status === 'not_started' ? 'pending' : feat.status} />
-                      </div>
-                    </li>
-                  ))}
+                        <div className="flex items-center justify-between sm:justify-end gap-gutter-md w-full sm:w-auto pl-7 sm:pl-0 shrink-0">
+                          {data.include_itemized_in_client_view && feat.price != null && (
+                            <div className="flex flex-col items-start sm:items-end tabular-nums">
+                              <span className="font-title text-title-sm text-on-surface">
+                                {formatCurrency(feat.price, data.currency)}
+                                {feat.quantity && feat.quantity > 1 && (
+                                  <span className="ml-1 text-label-sm font-label text-on-surface-variant">
+                                    ×{feat.quantity}
+                                  </span>
+                                )}
+                              </span>
+                              {savings && (
+                                <div className="flex items-center gap-1.5 text-label-sm font-label mt-0.5">
+                                  <span className="line-through text-on-surface-variant">
+                                    {formatCurrency(savings.defaultTotal, data.currency)}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded-sm bg-success-container text-on-success-container">
+                                    Save {formatCurrency(savings.diff, data.currency)}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          <StatusBadge value={feat.status === 'not_started' ? 'pending' : feat.status} />
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>

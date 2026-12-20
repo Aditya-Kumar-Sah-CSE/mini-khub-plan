@@ -278,6 +278,17 @@ def get_client_workspace(token: str, db: Session = Depends(get_db)):
                 status=f.status,
                 priority=f.priority,
                 price=float(f.price or 0) if project.include_itemized_in_client_view else None,
+                default_price=(
+                    float(f.default_price if f.default_price is not None else (f.price or 0))
+                    if project.include_itemized_in_client_view
+                    else None
+                ),
+                custom_price=(
+                    float(f.custom_price)
+                    if project.include_itemized_in_client_view and f.custom_price is not None
+                    else None
+                ),
+                quantity=int(f.quantity or 1),
                 target_date=f.target_date,
             )
             for f in features

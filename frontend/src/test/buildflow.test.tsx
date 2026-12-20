@@ -583,6 +583,22 @@ describe('BuildFlow Component & API Integration Tests', () => {
           status: 'completed',
           priority: 'high',
           price: 25000,
+          default_price: 30000,
+          custom_price: 25000,
+          quantity: 1,
+          target_date: null,
+        },
+        {
+          id: 11,
+          title: 'Custom Integration',
+          description: 'Extra API work',
+          category_name: 'Additional Features',
+          status: 'in_progress',
+          priority: 'medium',
+          price: 6000,
+          default_price: 4000,
+          custom_price: 6000,
+          quantity: 1,
           target_date: null,
         },
       ],
@@ -633,6 +649,10 @@ describe('BuildFlow Component & API Integration Tests', () => {
 
     expect(await screen.findByText('NovaMart E-Commerce')).toBeInTheDocument();
     expect(screen.getByText('78%')).toBeInTheDocument();
+    // Discounted feature shows original strikethrough price + Save badge; markup is not exposed
+    expect(screen.getAllByText('₹30,000').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Save ₹5,000').length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(/\+₹2,000/)).not.toBeInTheDocument();
     expect(window.localStorage.getItem('buildflow_client_pwa_path')).toBe(
       '/client/project/bf_test_token'
     );

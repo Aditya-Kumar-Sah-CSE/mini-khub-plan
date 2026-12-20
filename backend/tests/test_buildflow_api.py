@@ -837,17 +837,24 @@ def test_client_default_catalog_privacy_and_batch_add_features(client):
     assert detail_after["project"]["total_budget"] == 5500.0
     assert detail_after["metrics"]["features_total"] == 2
 
-    # Client catalog now marks the added feature as already_added
+    # Client catalog now marks the added feature as already_added and exposes pricing savings fields
     ws_after = client.get(f"/api/v1/client/{token}").json()
     assert ws_after["default_features_catalog"][0]["items"][0]["already_added"] is True
+    discounted_feat = next(f for f in ws_after["features"] if f["title"] == first_item["title"])
+    assert discounted_feat["default_price"] == first_item["default_price"]
+    assert discounted_feat["custom_price"] == 2000.0
+    assert discounted_feat["quantity"] == 1
 
-    # Turning off include_itemized_in_client_view hides default catalog prices
+    # Turning off include_itemized_in_client_view hides default catalog prices and feature pricing
     client.patch(
         f"/api/v1/projects/{pid}",
         json={"include_itemized_in_client_view": False},
     )
     ws_hidden = client.get(f"/api/v1/client/{token}").json()
     assert ws_hidden["default_features_catalog"][0]["items"][0]["default_price"] is None
+    assert ws_hidden["features"][0]["price"] is None
+    assert ws_hidden["features"][0]["default_price"] is None
+    assert ws_hidden["features"][0]["custom_price"] is None
 
 
 def test_client_idea_persistence_image_upload_and_batch_feature_requests(client, tmp_path, monkeypatch):

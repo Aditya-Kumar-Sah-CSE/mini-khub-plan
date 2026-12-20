@@ -456,6 +456,9 @@ export interface ClientWorkspaceData {
     status: FeatureStatus;
     priority: PriorityLevel;
     price?: number | null;
+    default_price?: number | null;
+    custom_price?: number | null;
+    quantity?: number;
     target_date?: string | null;
   }>;
   visible_tasks: Array<{
