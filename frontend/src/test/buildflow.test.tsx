@@ -1100,6 +1100,43 @@ describe('BuildFlow Component & API Integration Tests', () => {
     expect(
       await screen.findByText('Your feature requests have been submitted successfully.')
     ).toBeInTheDocument();
+
+    // Client can also request a custom feature (Name + Description only, default ₹2,000)
+    const customSpy = vi.spyOn(apiClient, 'submitClientRequest').mockResolvedValue({
+      id: 99,
+      project_id: 1,
+      title: 'AI Search',
+      description: 'Smart semantic product search',
+      priority: 'medium',
+      estimated_cost: 2000,
+      suggested_deadline: null,
+      status: 'requested',
+      converted_feature_id: null,
+      developer_notes: null,
+      created_at: '2026-12-20T12:00:00',
+      updated_at: '2026-12-20T12:00:00',
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Add Custom Feature' }));
+    const customDialog = screen.getByRole('dialog', { name: 'Add Custom Feature' });
+    expect(within(customDialog).getByText('₹2,000')).toBeInTheDocument();
+    await user.type(within(customDialog).getByLabelText(/Feature Name/i), 'AI Search');
+    await user.type(
+      within(customDialog).getByLabelText(/Description/i),
+      'Smart semantic product search'
+    );
+    await user.click(within(customDialog).getByRole('button', { name: 'Submit Custom Feature' }));
+
+    await waitFor(() =>
+      expect(customSpy).toHaveBeenCalledWith('bf_ecom_token', {
+        title: 'AI Search',
+        description: 'Smart semantic product search',
+        priority: 'medium',
+      })
+    );
+    expect(
+      await screen.findByText('Your custom feature request has been submitted successfully.')
+    ).toBeInTheDocument();
   });
 
   it('FeatureFormModal displays Feature Template Checklist by default and batch-adds selected features', async () => {

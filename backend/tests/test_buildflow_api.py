@@ -383,11 +383,13 @@ def test_project_permissions_archive_milestones_and_settings(client):
     pid = created["project"]["id"]
     token = created["newly_generated_token"]["raw_token"]
 
-    # Reject client request works cleanly
+    # Reject client request works cleanly and sets authoritative default price of ₹2,000
     req = client.post(
         f"/api/v1/client/{token}/requests",
-        json={"title": "SMS Gateway", "priority": "low"},
+        json={"title": "SMS Gateway", "description": "OTP delivery", "priority": "low"},
     ).json()
+    assert req["estimated_cost"] == 2000.0
+    assert req["description"] == "OTP delivery"
     rej = client.post(
         f"/api/v1/projects/{pid}/client-requests/{req['id']}/reject",
         json={"developer_notes": "Deferred to v2"},

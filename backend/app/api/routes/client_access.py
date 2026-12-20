@@ -305,6 +305,9 @@ def get_client_workspace(token: str, db: Session = Depends(get_db)):
     )
 
 
+DEFAULT_CUSTOM_FEATURE_REQUEST_PRICE = Decimal("2000.00")
+
+
 @router.post(
     "/client/{token}/requests",
     response_model=ClientRequestResponse,
@@ -325,8 +328,9 @@ def submit_client_feature_request(
     req = ClientRequest(
         project_id=project.id,
         title=payload.title.strip(),
-        description=payload.description,
+        description=(payload.description or "").strip() or None,
         priority=payload.priority,
+        estimated_cost=DEFAULT_CUSTOM_FEATURE_REQUEST_PRICE,
         suggested_deadline=payload.suggested_deadline,
         status="requested",
     )

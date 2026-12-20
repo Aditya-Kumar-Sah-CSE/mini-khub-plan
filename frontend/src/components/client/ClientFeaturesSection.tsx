@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Plus,
   Search,
   Sparkles,
 } from 'lucide-react';
@@ -45,6 +46,13 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customDescription, setCustomDescription] = useState('');
+  const [customSubmitting, setCustomSubmitting] = useState(false);
+  const [customError, setCustomError] = useState<string | null>(null);
+
+  const DEFAULT_CUSTOM_FEATURE_PRICE = 2000;
 
   const itemKey = (item: ClientTemplateItem) => item.title.trim().toLowerCase();
 
@@ -129,6 +137,33 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
     }
   };
 
+  const handleCustomSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = customName.trim();
+    if (!trimmedName) {
+      setCustomError('Feature name is required.');
+      return;
+    }
+    setCustomSubmitting(true);
+    setCustomError(null);
+    try {
+      await apiClient.submitClientRequest(token, {
+        title: trimmedName,
+        description: customDescription.trim() || undefined,
+        priority: 'medium',
+      });
+      setCustomName('');
+      setCustomDescription('');
+      setCustomOpen(false);
+      onNotify('Your custom feature request has been submitted successfully.');
+      onSubmitted();
+    } catch (err) {
+      setCustomError(extractErrorMessage(err, 'Unable to submit custom feature request.'));
+    } finally {
+      setCustomSubmitting(false);
+    }
+  };
+
   const pendingRequests = submittedRequests.filter((r) => r.status === 'requested');
 
   return (
@@ -155,7 +190,7 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
               : 'Browse available standard modules for this project.'}
           </p>
         </div>
-        <div className="flex items-center gap-gutter-md shrink-0 tabular-nums">
+        <div className="flex flex-wrap items-center gap-gutter-sm sm:gap-gutter-md shrink-0 tabular-nums">
           <span className="font-label text-label-sm text-on-surface-variant">
             {allItems.length} features
           </span>
@@ -163,6 +198,19 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
             <span className="font-title text-title-sm text-primary">
               {formatCurrency(fullCatalogTotal, currency)} Full Catalog
             </span>
+          )}
+          {allowRequests && (
+            <button
+              type="button"
+              onClick={() => {
+                setCustomError(null);
+                setCustomOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-gutter-md py-1.5 rounded bg-primary text-on-primary font-label text-label-sm hover:bg-primary-container transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              Add Custom Feature
+            </button>
           )}
         </div>
       </header>
@@ -438,7 +486,14 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
                 key={req.id}
                 className="px-gutter-md py-gutter-sm rounded border border-outline-variant bg-surface-container-lowest flex flex-wrap items-center justify-between gap-gutter-sm"
               >
-                <span className="font-title text-title-sm text-on-surface">{req.title}</span>
+                <div className="min-w-0">
+                  <span className="block font-title text-title-sm text-on-surface">{req.title}</span>
+                  {req.description && (
+                    <span className="block text-body-sm text-on-surface-variant">
+                      {req.description}
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-gutter-sm tabular-nums">
                   {showPrices && req.estimated_cost != null && (
                     <span className="text-body-sm text-on-surface-variant">
@@ -521,6 +576,90 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
             Submitted features start as <strong>Pending Approval</strong>. Final pricing and inclusion are confirmed by your developer.
           </p>
         </div>
+      </Modal>
+
+      {/* Custom Feature Request Modal (Name + Description only, default ₹2,000) */}
+      <Modal
+        isOpen={customOpen}
+        title="Add Custom Feature"
+        subtitle="Request a custom feature not listed in the default catalog."
+        onClose={() => setCustomOpen(false)}
+      >
+        <form
+          onSubmit={handleCustomSubmit}
+          className="p-gutter-lg sm:p-gutter-xl flex flex-col gap-gutter-md"
+        >
+          {customError && (
+            <div
+              role="alert"
+              className="px-gutter-md py-gutter-sm rounded border border-error/40 bg-error-container/50 text-on-error-container text-body-sm"
+            >
+              {customError}
+            </div>
+          )}
+
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-label-sm text-on-surface-variant">
+              Feature Name *
+            </span>
+            <input
+              type="text"
+              required
+              maxLength={160}
+              value={customName}
+              onChange={(e) => setCustomName(e.target.value)}
+              placeholder="e.g., AI Product Recommendations"
+              className="px-gutter-md py-gutter-sm rounded border border-outline-variant bg-surface text-body-md focus:border-secondary focus:outline-none"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-label-sm text-on-surface-variant">
+              Description
+            </span>
+            <textarea
+              rows={3}
+              maxLength={2000}
+              value={customDescription}
+              onChange={(e) => setCustomDescription(e.target.value)}
+              placeholder="Describe what you need for this custom feature..."
+              className="px-gutter-md py-gutter-sm rounded border border-outline-variant bg-surface text-body-md focus:border-secondary focus:outline-none"
+            />
+          </label>
+
+          {showPrices && (
+            <div className="px-gutter-md py-gutter-sm rounded-lg border border-outline-variant bg-surface-container-low/60 flex items-center justify-between gap-gutter-sm tabular-nums">
+              <span className="text-body-sm text-on-surface-variant">
+                Default Suggested Price
+              </span>
+              <span className="font-title text-title-sm text-primary">
+                {formatCurrency(DEFAULT_CUSTOM_FEATURE_PRICE, currency)}
+              </span>
+            </div>
+          )}
+
+          <p className="text-body-sm text-on-surface-variant">
+            Starts as <strong>Pending Approval</strong>. Final pricing is confirmed by your developer.
+          </p>
+
+          <div className="flex flex-wrap justify-end gap-gutter-sm pt-gutter-sm border-t border-outline-variant">
+            <button
+              type="button"
+              disabled={customSubmitting}
+              onClick={() => setCustomOpen(false)}
+              className="px-gutter-lg py-gutter-sm rounded border border-outline-variant bg-surface-container-lowest font-label text-label-md"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={customSubmitting}
+              className="px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container disabled:opacity-50"
+            >
+              {customSubmitting ? 'Submitting...' : 'Submit Custom Feature'}
+            </button>
+          </div>
+        </form>
       </Modal>
     </section>
   );
