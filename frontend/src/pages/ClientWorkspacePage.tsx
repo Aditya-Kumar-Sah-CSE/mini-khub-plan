@@ -392,7 +392,7 @@ export const ClientWorkspacePage: React.FC = () => {
                     return (
                       <div
                         key={group.slug}
-                        className="border border-outline-variant rounded-lg bg-surface-container-lowest overflow-hidden"
+                        className="shrink-0 border border-outline-variant rounded-lg bg-surface-container-lowest overflow-hidden"
                       >
                         <button
                           type="button"

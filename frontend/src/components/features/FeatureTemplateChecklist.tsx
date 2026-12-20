@@ -357,7 +357,8 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
   };
 
   return (
-    <div className="p-gutter-xl flex flex-col gap-gutter-md">
+    <div className="flex flex-col">
+      <div className="p-gutter-lg sm:p-gutter-xl flex flex-col gap-gutter-md">
       {error && (
         <div
           role="alert"
@@ -465,7 +466,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
           No preset groups in this template. Choose another template above or switch to the Single / Custom Feature tab.
         </div>
       ) : (
-        <div className="flex flex-col gap-gutter-sm max-h-[42vh] overflow-y-auto pr-1">
+        <div className="flex flex-col gap-gutter-sm">
           {groups.map((grp) => {
             const term = featureSearch.trim().toLowerCase();
             const groupAll = items.filter((i) => i.groupId === grp.localId);
@@ -496,7 +497,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
             return (
               <div
                 key={grp.localId}
-                className="border border-outline-variant rounded-lg bg-surface-container-lowest overflow-hidden"
+                className="shrink-0 border border-outline-variant rounded-lg bg-surface-container-lowest overflow-hidden"
               >
                 <div className="px-gutter-md py-gutter-sm bg-surface-container-low/60 flex items-center justify-between gap-gutter-sm">
                   <div className="flex items-center gap-gutter-sm min-w-0">
@@ -705,9 +706,10 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
           })}
         </div>
       )}
+      </div>
 
-      {/* Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-gutter-md pt-gutter-md border-t border-outline-variant">
+      {/* Sticky Action Bar */}
+      <div className="sticky bottom-0 z-10 px-gutter-lg sm:px-gutter-xl py-gutter-md bg-surface flex flex-wrap items-center justify-between gap-gutter-md border-t border-outline-variant">
         <label className="inline-flex items-center gap-gutter-sm text-body-sm text-on-surface cursor-pointer">
           <input
             type="checkbox"

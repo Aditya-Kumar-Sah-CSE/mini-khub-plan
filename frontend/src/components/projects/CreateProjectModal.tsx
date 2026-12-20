@@ -1212,7 +1212,7 @@ const CreateProjectModalInner: React.FC<{
                   return (
                     <div
                       key={grp.localId}
-                      className="border border-outline-variant rounded-lg bg-surface-container-lowest overflow-hidden"
+                      className="shrink-0 border border-outline-variant rounded-lg bg-surface-container-lowest overflow-hidden"
                     >
                       <div className="px-gutter-md py-gutter-sm bg-surface-container-low/60 flex items-center justify-between gap-gutter-sm">
                         <div className="flex items-center gap-gutter-sm min-w-0">
