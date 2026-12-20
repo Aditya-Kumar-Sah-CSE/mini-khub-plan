@@ -626,6 +626,7 @@ export const apiClient = {
     token: string,
     payload: {
       overall_idea: string;
+      template_id?: number | null;
       notes: Array<{ id?: number | null; title: string; description: string }>;
       links: Array<{ id?: number | null; title: string; url: string; description?: string | null }>;
       images?: Array<{ id: number; title: string; description?: string | null; sort_order: number }>;

@@ -678,6 +678,7 @@ class IdeaImageResponse(BaseModel):
 
 class ProjectIdeaUpdateRequest(BaseModel):
     overall_idea: str = Field(default="", max_length=20000)
+    template_id: Optional[int] = None
     notes: list[IdeaNoteInput] = Field(default_factory=list, max_length=100)
     links: list[IdeaLinkInput] = Field(default_factory=list, max_length=100)
     images: Optional[list[IdeaImageMetaInput]] = None
@@ -685,6 +686,8 @@ class ProjectIdeaUpdateRequest(BaseModel):
 
 class ProjectIdeaResponse(BaseModel):
     project_id: int
+    template_id: Optional[int] = None
+    category: Optional[str] = None
     overall_idea: str = ""
     updated_by: str = "Client"
     updated_at: Optional[datetime] = None

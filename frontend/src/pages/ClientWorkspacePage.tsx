@@ -303,9 +303,24 @@ export const ClientWorkspacePage: React.FC = () => {
                 key={`idea-${data.project_id}`}
                 token={token}
                 initialIdea={data.client_idea}
-                onUpdated={(updatedIdea) =>
-                  setData((prev) => (prev ? { ...prev, client_idea: updatedIdea } : prev))
-                }
+                currentCategory={data.category}
+                currentTemplateName={data.template_name}
+                currency={data.currency}
+                showPrices={data.include_itemized_in_client_view}
+                onUpdated={(updatedIdea, categoryChanged) => {
+                  setData((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          category: updatedIdea.category || prev.category,
+                          client_idea: updatedIdea,
+                        }
+                      : prev
+                  );
+                  if (categoryChanged) {
+                    loadWorkspace();
+                  }
+                }}
                 onNotify={(msg) => setToast(msg)}
               />
             ) : token ? (

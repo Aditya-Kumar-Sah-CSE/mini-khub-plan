@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
   ExternalLink,
   ImagePlus,
   Link2,
@@ -8,13 +9,18 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
   StickyNote,
   Trash2,
   X,
 } from 'lucide-react';
 import { apiClient, resolveAssetUrl } from '../../services/apiClient';
-import type { IdeaImage, ProjectIdea } from '../../types/buildflow';
-import { extractErrorMessage, formatShortDate } from '../../utils/format';
+import type {
+  FeatureTemplateSummary,
+  IdeaImage,
+  ProjectIdea,
+} from '../../types/buildflow';
+import { extractErrorMessage, formatCurrency, formatShortDate } from '../../utils/format';
 
 interface DraftNote {
   localId: string;
@@ -35,17 +41,84 @@ interface DraftLink {
 interface ClientIdeaSectionProps {
   token: string;
   initialIdea?: ProjectIdea | null;
-  onUpdated: (updated: ProjectIdea) => void;
+  currentCategory: string;
+  currentTemplateName?: string | null;
+  currency: string;
+  showPrices: boolean;
+  onUpdated: (updated: ProjectIdea, categoryChanged: boolean) => void;
   onNotify: (msg: string) => void;
 }
 
 export const ClientIdeaSection: React.FC<ClientIdeaSectionProps> = ({
   token,
   initialIdea,
+  currentCategory,
+  currentTemplateName,
+  currency,
+  showPrices,
   onUpdated,
   onNotify,
 }) => {
   const [overallIdea, setOverallIdea] = useState(initialIdea?.overall_idea ?? '');
+  const [templates, setTemplates] = useState<FeatureTemplateSummary[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(true);
+  const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
+  const [categorySearch, setCategorySearch] = useState('');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(
+    initialIdea?.template_id ?? null
+  );
+  const [selectedCategoryLabel, setSelectedCategoryLabel] = useState<string>(
+    initialIdea?.category || currentTemplateName || currentCategory || 'Select Category'
+  );
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .getTemplates()
+      .then((list) => {
+        if (!active) return;
+        setTemplates(list);
+        if (!initialIdea?.template_id) {
+          const matchTarget = (currentTemplateName || currentCategory || '').toLowerCase();
+          const matched = list.find((t) => t.category.toLowerCase() === matchTarget);
+          if (matched) {
+            setSelectedTemplateId(matched.id);
+            setSelectedCategoryLabel(matched.category);
+          }
+        }
+      })
+      .catch(() => {
+        // Non-blocking: idea editor still works even if template dropdown fails to load
+      })
+      .finally(() => {
+        if (active) setTemplatesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialIdea?.template_id, currentCategory, currentTemplateName]);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setCategoryDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
+
+  const filteredTemplates = useMemo(() => {
+    const term = categorySearch.trim().toLowerCase();
+    if (!term) return templates;
+    return templates.filter(
+      (t) =>
+        t.category.toLowerCase().includes(term) ||
+        t.name.toLowerCase().includes(term) ||
+        (t.description ?? '').toLowerCase().includes(term)
+    );
+  }, [templates, categorySearch]);
   const [notes, setNotes] = useState<DraftNote[]>(() =>
     (initialIdea?.notes ?? []).map((n) => ({
       localId: `note_${n.id}`,
@@ -228,9 +301,12 @@ export const ClientIdeaSection: React.FC<ClientIdeaSectionProps> = ({
 
     setSaving(true);
     setError(null);
+    const prevTemplateId = initialIdea?.template_id ?? null;
+    const prevCategory = initialIdea?.category ?? currentCategory;
     try {
       const saved = await apiClient.saveClientIdea(token, {
         overall_idea: overallIdea,
+        template_id: selectedTemplateId,
         notes: notes.map((n) => ({
           id: n.id ?? undefined,
           title: n.title.trim(),
@@ -271,8 +347,15 @@ export const ClientIdeaSection: React.FC<ClientIdeaSectionProps> = ({
       setImages(saved.images);
       setEditingNoteId(null);
       setEditingLinkId(null);
-      onUpdated(saved);
-      onNotify('Your project idea and references have been saved.');
+      const categoryChanged =
+        (saved.template_id ?? null) !== prevTemplateId ||
+        (saved.category ?? prevCategory) !== prevCategory;
+      onUpdated(saved, categoryChanged);
+      onNotify(
+        categoryChanged
+          ? `Saved idea and switched catalog to ${saved.category}.`
+          : 'Your project idea and references have been saved.'
+      );
     } catch (err) {
       setError(extractErrorMessage(err, 'Unable to save project idea.'));
     } finally {
@@ -307,6 +390,89 @@ export const ClientIdeaSection: React.FC<ClientIdeaSectionProps> = ({
           {error}
         </div>
       )}
+
+      {/* Application Category (Feature Template) Searchable Selector */}
+      <div ref={dropdownRef} className="relative flex flex-col gap-1.5">
+        <span className="font-title text-title-sm text-on-surface">
+          Application Category (Feature Template)
+        </span>
+        <button
+          type="button"
+          aria-label="Application Category (Feature Template)"
+          onClick={() => setCategoryDropdownOpen((prev) => !prev)}
+          className={`w-full px-gutter-md py-gutter-sm rounded-lg border bg-surface text-body-md text-on-surface flex items-center justify-between gap-gutter-sm transition-colors ${
+            categoryDropdownOpen ? 'border-secondary ring-2 ring-secondary/15' : 'border-outline-variant hover:border-secondary'
+          }`}
+        >
+          <span className="truncate">
+            {templatesLoading ? 'Loading categories...' : selectedCategoryLabel}
+          </span>
+          <ChevronDown className="w-4 h-4 text-on-surface-variant shrink-0" aria-hidden="true" />
+        </button>
+
+        {categoryDropdownOpen && (
+          <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-surface-container-lowest border border-outline-variant rounded-xl shadow-lg overflow-hidden">
+            <div className="p-gutter-sm border-b border-outline-variant relative">
+              <Search
+                className="w-4 h-4 text-on-surface-variant absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                autoFocus
+                value={categorySearch}
+                onChange={(e) => setCategorySearch(e.target.value)}
+                placeholder={`Search ${templates.length || 13} categories...`}
+                className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-secondary bg-surface text-body-sm focus:outline-none"
+              />
+            </div>
+            <ul className="max-h-72 overflow-y-auto divide-y divide-outline-variant/60">
+              {filteredTemplates.map((tpl) => {
+                const isSelected = selectedTemplateId === tpl.id;
+                return (
+                  <li key={tpl.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTemplateId(tpl.id);
+                        setSelectedCategoryLabel(tpl.category);
+                        setCategoryDropdownOpen(false);
+                        setCategorySearch('');
+                      }}
+                      className={`w-full text-left px-gutter-md py-gutter-sm hover:bg-surface-container-low transition-colors ${
+                        isSelected ? 'bg-surface-container/60' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-gutter-sm">
+                        <span className="font-title text-title-sm text-on-surface">
+                          {tpl.category}
+                        </span>
+                        <span className="font-label text-label-sm text-secondary tabular-nums shrink-0">
+                          {tpl.feature_count} features
+                        </span>
+                      </div>
+                      <p className="text-body-sm text-on-surface-variant truncate mt-0.5 tabular-nums">
+                        {tpl.feature_count > 0
+                          ? `${tpl.group_count} groups · ~${tpl.estimated_days_total}d${
+                              showPrices
+                                ? ` · Default ${formatCurrency(tpl.default_total, currency)}`
+                                : ''
+                            }`
+                          : 'Blank canvas for unlimited custom groups'}
+                      </p>
+                    </button>
+                  </li>
+                );
+              })}
+              {filteredTemplates.length === 0 && (
+                <li className="px-gutter-md py-gutter-md text-body-sm text-on-surface-variant text-center">
+                  No matching categories found.
+                </li>
+              )}
+            </ul>
+          </div>
+        )}
+      </div>
 
       {/* A. Overall Project Idea (editable, NO delete option) */}
       <div className="flex flex-col gap-gutter-xs">

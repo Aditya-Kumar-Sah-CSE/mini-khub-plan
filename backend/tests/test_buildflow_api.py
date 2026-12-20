@@ -976,3 +976,22 @@ def test_client_idea_persistence_image_upload_and_batch_feature_requests(client,
     assert ws_approved["features"][0]["price"] == 2500.0
     assert ws_approved["total_budget"] == 2500.0
 
+    # Client switches Application Category (Feature Template) inside IDEA -> updates catalog
+    tpls = client.get("/api/v1/templates").json()
+    job_tpl = next(t for t in tpls if t["slug"] == "job-portal")
+    switched = client.put(
+        f"/api/v1/client/{token}/idea",
+        json={
+            "overall_idea": "Pivoted to a hiring & job portal.",
+            "template_id": job_tpl["id"],
+            "notes": [],
+            "links": [],
+        },
+    )
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["template_id"] == job_tpl["id"]
+    assert switched.json()["category"] == "Job Portal"
+    ws_switched = client.get(f"/api/v1/client/{token}").json()
+    assert ws_switched["category"] == "Job Portal"
+    assert ws_switched["template_name"] == "Job Portal"
+

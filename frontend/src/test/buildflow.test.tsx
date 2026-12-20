@@ -624,8 +624,14 @@ describe('BuildFlow Component & API Integration Tests', () => {
     expect(screen.getByRole('tab', { name: /IDEA/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /FEATURES/i })).toBeInTheDocument();
 
-    // Switch to IDEA section, edit idea + add note + add reference link + save (no delete idea button!)
+    // Switch to IDEA section, change Application Category (Feature Template), edit idea + add note + link + save
     await user.click(screen.getByRole('tab', { name: /IDEA/i }));
+    await user.click(
+      screen.getByRole('button', { name: 'Application Category (Feature Template)' })
+    );
+    await user.type(screen.getByPlaceholderText(/Search 2 categories/i), 'Custom');
+    await user.click(screen.getByRole('button', { name: /Custom Application/i }));
+
     await user.type(screen.getByLabelText('Overall Project Idea'), 'Custom storefront with UPI');
     expect(screen.queryByRole('button', { name: /Delete Idea/i })).not.toBeInTheDocument();
 
@@ -641,6 +647,7 @@ describe('BuildFlow Component & API Integration Tests', () => {
 
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(saveIdeaSpy).toHaveBeenCalledTimes(1));
+    expect(saveIdeaSpy.mock.calls[0][1].template_id).toBe(13);
     expect(saveIdeaSpy.mock.calls[0][1].overall_idea).toBe('Custom storefront with UPI');
     expect(saveIdeaSpy.mock.calls[0][1].links).toHaveLength(1);
     expect(saveIdeaSpy.mock.calls[0][1].notes).toHaveLength(1);

@@ -623,7 +623,10 @@ def serialize_project_summary(db: Session, project: Project) -> ProjectSummaryRe
     return items[0]
 
 
-def serialize_project_idea(db: Session, project_id: int) -> ProjectIdeaResponse:
+def serialize_project_idea(
+    db: Session, project_id: int, project: Optional[Project] = None
+) -> ProjectIdeaResponse:
+    proj = project or db.query(Project).filter(Project.id == project_id).first()
     idea = db.query(ProjectIdea).filter(ProjectIdea.project_id == project_id).first()
     notes = (
         db.query(ProjectIdeaNote)
@@ -645,6 +648,8 @@ def serialize_project_idea(db: Session, project_id: int) -> ProjectIdeaResponse:
     )
     return ProjectIdeaResponse(
         project_id=project_id,
+        template_id=proj.template_id if proj else None,
+        category=proj.category if proj else None,
         overall_idea=idea.overall_idea if idea else "",
         updated_by=idea.updated_by if idea else "Client",
         updated_at=idea.updated_at if idea else None,
@@ -849,7 +854,7 @@ def serialize_project_detail(
         share_links=[serialize_share_token(t) for t in share_links],
         activity_logs=[serialize_activity(a) for a in activities],
         pricing_history=[PricingChangeLogResponse.model_validate(p) for p in pricing_logs],
-        client_idea=serialize_project_idea(db, project.id),
+        client_idea=serialize_project_idea(db, project.id, project=project),
         newly_generated_token=newly_generated_token,
     )
 

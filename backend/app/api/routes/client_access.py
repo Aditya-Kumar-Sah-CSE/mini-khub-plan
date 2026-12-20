@@ -23,6 +23,7 @@ from app.models.idea import (
 from app.models.milestone import Milestone
 from app.models.payment import Invoice, Payment
 from app.models.task import Task
+from app.models.template import FeatureTemplate
 from app.schemas.buildflow import (
     ClientBatchRequestCreate,
     ClientBatchRequestResponse,
@@ -280,7 +281,7 @@ def get_client_workspace(token: str, db: Session = Depends(get_db)):
         feedback_items=[ClientFeedbackResponse.model_validate(fb) for fb in feedback_items],
         template_name=tpl.category if tpl is not None else None,
         default_features_catalog=catalog_groups,
-        client_idea=serialize_project_idea(db, project.id),
+        client_idea=serialize_project_idea(db, project.id, project=project),
     )
 
 
@@ -398,7 +399,7 @@ def get_client_scoped_invoice(
 )
 def get_client_idea(token: str, db: Session = Depends(get_db)):
     token_row = resolve_valid_share_token(db, token)
-    return serialize_project_idea(db, token_row.project.id)
+    return serialize_project_idea(db, token_row.project.id, project=token_row.project)
 
 
 @router.put(
@@ -412,6 +413,16 @@ def save_client_idea(
     token_row = resolve_valid_share_token(db, token)
     project = token_row.project
     actor_name = project.client.name if project.client else "Client"
+
+    if payload.template_id is not None and payload.template_id != project.template_id:
+        tpl = db.query(FeatureTemplate).filter(FeatureTemplate.id == payload.template_id).first()
+        if tpl is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected application category template not found.",
+            )
+        project.template_id = tpl.id
+        project.category = tpl.category
 
     idea = db.query(ProjectIdea).filter(ProjectIdea.project_id == project.id).first()
     if idea is None:
@@ -509,7 +520,8 @@ def save_client_idea(
         entity_id=project.id,
     )
     db.commit()
-    return serialize_project_idea(db, project.id)
+    db.refresh(project)
+    return serialize_project_idea(db, project.id, project=project)
 
 
 @router.post(

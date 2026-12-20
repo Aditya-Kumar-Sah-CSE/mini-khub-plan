@@ -348,6 +348,8 @@ export interface IdeaImage {
 
 export interface ProjectIdea {
   project_id: number;
+  template_id?: number | null;
+  category?: string | null;
   overall_idea: string;
   updated_by: string;
   updated_at?: string | null;
