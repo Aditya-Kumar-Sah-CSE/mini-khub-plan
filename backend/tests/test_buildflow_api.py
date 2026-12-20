@@ -995,3 +995,46 @@ def test_client_idea_persistence_image_upload_and_batch_feature_requests(client,
     assert ws_switched["category"] == "Job Portal"
     assert ws_switched["template_name"] == "Job Portal"
 
+
+def test_admin_password_gate_protects_dev_routes_but_keeps_client_links_public(client, monkeypatch):
+    # Create a project before enabling auth so we can test a valid client link
+    proj = _create_sample_project(client, "Protected Project")
+    pid = proj["project"]["id"]
+    share_token = proj["newly_generated_token"]["raw_token"]
+
+    # Enable ADMIN_PASSWORD via settings (never hardcoded in repo)
+    monkeypatch.setattr(settings, "ADMIN_PASSWORD", "test-only-secret-val")
+    monkeypatch.setattr(settings, "AUTH_SECRET", "test-only-signing-key")
+
+    # Auth status reports auth_required=True, authenticated=False without token
+    st = client.get("/api/v1/auth/status").json()
+    assert st == {"auth_required": True, "authenticated": False}
+
+    # Developer routes return 401 without Bearer token
+    assert client.get("/api/v1/dashboard").status_code == 401
+    assert client.get("/api/v1/projects").status_code == 401
+    assert client.get(f"/api/v1/projects/{pid}/share-links").status_code == 401
+    assert client.post("/api/v1/templates", json={"category": "X", "name": "X", "groups": []}).status_code == 401
+
+    # Client portal link and GET /templates stay completely LOGIN-FREE
+    assert client.get(f"/api/v1/client/{share_token}").status_code == 200
+    assert client.get("/api/v1/templates").status_code == 200
+
+    # Wrong password rejected with 401
+    assert client.post("/api/v1/auth/login", json={"password": "wrong"}).status_code == 401
+
+    # Correct password returns signed Bearer token unlocking developer routes
+    login_resp = client.post("/api/v1/auth/login", json={"password": "test-only-secret-val"})
+    assert login_resp.status_code == 200, login_resp.text
+    bearer = {"Authorization": f"Bearer {login_resp.json()['token']}"}
+    assert client.get("/api/v1/auth/status", headers=bearer).json() == {
+        "auth_required": True,
+        "authenticated": True,
+    }
+    assert client.get("/api/v1/dashboard", headers=bearer).status_code == 200
+    assert client.get(f"/api/v1/projects/{pid}/share-links", headers=bearer).status_code == 200
+
+    # Tampered token rejected
+    bad_bearer = {"Authorization": f"Bearer {login_resp.json()['token']}x"}
+    assert client.get("/api/v1/dashboard", headers=bad_bearer).status_code == 401
+

@@ -1,5 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
+import { DeveloperAuthGate } from './components/auth/DeveloperAuthGate';
 import { ErrorBoundary, LoadingSkeleton } from './components/common/FeedbackStates';
 import { DashboardPage } from './pages/DashboardPage';
 
@@ -63,22 +64,33 @@ export function AppRoutes() {
   return (
     <Suspense fallback={<RouteFallback />}>
       <Routes>
-        <Route path="/" element={<HomeOrClientPwa />} />
-        <Route path="/projects" element={<ProjectsPage />} />
-        <Route path="/projects/new" element={<CreateProjectPage />} />
-        <Route path="/projects/:projectId" element={<ProjectOverviewPage />} />
-        <Route path="/projects/:projectId/features" element={<FeaturesPage />} />
-        <Route path="/projects/:projectId/tasks" element={<TasksPage />} />
-        <Route path="/projects/:projectId/timeline" element={<TimelinePage />} />
-        <Route path="/projects/:projectId/payments" element={<PaymentsPage />} />
-        <Route path="/projects/:projectId/activity" element={<ActivityPage />} />
-        <Route path="/features" element={<FeaturesPage />} />
-        <Route path="/tasks" element={<TasksPage />} />
-        <Route path="/payments" element={<PaymentsPage />} />
-        <Route path="/activity" element={<ActivityPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
+        {/* Client portal stays completely login-free */}
         <Route path="/client/project/:token" element={<ClientWorkspacePage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        {/* Developer routes are protected when ADMIN_PASSWORD is configured on backend */}
+        <Route
+          path="/*"
+          element={
+            <DeveloperAuthGate>
+              <Routes>
+                <Route path="/" element={<HomeOrClientPwa />} />
+                <Route path="/projects" element={<ProjectsPage />} />
+                <Route path="/projects/new" element={<CreateProjectPage />} />
+                <Route path="/projects/:projectId" element={<ProjectOverviewPage />} />
+                <Route path="/projects/:projectId/features" element={<FeaturesPage />} />
+                <Route path="/projects/:projectId/tasks" element={<TasksPage />} />
+                <Route path="/projects/:projectId/timeline" element={<TimelinePage />} />
+                <Route path="/projects/:projectId/payments" element={<PaymentsPage />} />
+                <Route path="/projects/:projectId/activity" element={<ActivityPage />} />
+                <Route path="/features" element={<FeaturesPage />} />
+                <Route path="/tasks" element={<TasksPage />} />
+                <Route path="/payments" element={<PaymentsPage />} />
+                <Route path="/activity" element={<ActivityPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </DeveloperAuthGate>
+          }
+        />
       </Routes>
     </Suspense>
   );

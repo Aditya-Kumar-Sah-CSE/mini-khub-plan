@@ -10,6 +10,7 @@ import {
   Layers,
   LayoutDashboard,
   LifeBuoy,
+  LogOut,
   Menu,
   Plus,
   Search,
@@ -17,7 +18,12 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { apiClient } from '../../services/apiClient';
+import {
+  apiClient,
+  getDevAuthToken,
+  invalidateApiCache,
+  setDevAuthToken,
+} from '../../services/apiClient';
 import type { ActivityLogItem, DeveloperSettings } from '../../types/buildflow';
 import { formatRelativeTime } from '../../utils/format';
 
@@ -211,14 +217,32 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               Share private <code className="font-mono text-primary">/client/project/&lt;token&gt;</code> links directly from any project workspace—no client login needed.
             </div>
           )}
-          <div className="flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded bg-surface-container-low">
-            <span className="w-8 h-8 rounded-full bg-primary text-on-primary flex items-center justify-center font-label text-label-md shrink-0">
-              {initials || 'AK'}
-            </span>
-            <div className="min-w-0">
-              <p className="font-title text-title-sm text-on-surface truncate">{devName}</p>
-              <p className="text-body-sm text-on-surface-variant truncate">{devRole}</p>
+          <div className="flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface-container-low">
+            <div className="flex items-center gap-gutter-md min-w-0">
+              <span className="w-8 h-8 rounded-full bg-primary text-on-primary flex items-center justify-center font-label text-label-md shrink-0">
+                {initials || 'AK'}
+              </span>
+              <div className="min-w-0">
+                <p className="font-title text-title-sm text-on-surface truncate">{devName}</p>
+                <p className="text-body-sm text-on-surface-variant truncate">{devRole}</p>
+              </div>
             </div>
+            {getDevAuthToken() && (
+              <button
+                type="button"
+                aria-label="Lock workspace"
+                title="Lock workspace"
+                onClick={() => {
+                  apiClient.logoutDeveloper().catch(() => {});
+                  setDevAuthToken(null);
+                  invalidateApiCache();
+                  window.location.reload();
+                }}
+                className="p-1.5 rounded text-on-surface-variant hover:text-error hover:bg-surface-container-lowest shrink-0"
+              >
+                <LogOut className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
       </aside>

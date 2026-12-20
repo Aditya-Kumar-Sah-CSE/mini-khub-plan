@@ -1,10 +1,11 @@
 import time
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
 from app.api.routes import (
     activity_settings,
+    auth,
     client_access,
     features,
     payments,
@@ -13,6 +14,7 @@ from app.api.routes import (
     templates,
 )
 from app.core.config import settings
+from app.core.security import require_developer_auth
 
 app = FastAPI(title="BuildFlow — Mini K-Hub Plan API")
 
@@ -50,10 +52,17 @@ def health_check():
     return {"status": "ok"}
 
 
-app.include_router(task.router, prefix="/api/v1/tasks", tags=["Tasks"])
-app.include_router(projects.router, prefix="/api/v1", tags=["Projects"])
-app.include_router(features.router, prefix="/api/v1", tags=["Features"])
-app.include_router(payments.router, prefix="/api/v1", tags=["Payments"])
-app.include_router(activity_settings.router, prefix="/api/v1", tags=["Activity & Settings"])
+dev_auth = [Depends(require_developer_auth)]
+
+app.include_router(auth.router, prefix="/api/v1", tags=["Auth"])
+app.include_router(task.router, prefix="/api/v1/tasks", tags=["Tasks"], dependencies=dev_auth)
+app.include_router(projects.router, prefix="/api/v1", tags=["Projects"], dependencies=dev_auth)
+app.include_router(features.router, prefix="/api/v1", tags=["Features"], dependencies=dev_auth)
+app.include_router(payments.router, prefix="/api/v1", tags=["Payments"], dependencies=dev_auth)
+app.include_router(
+    activity_settings.router, prefix="/api/v1", tags=["Activity & Settings"], dependencies=dev_auth
+)
+# Public client portal routes stay open; share-link management routes enforce require_developer_auth individually
 app.include_router(client_access.router, prefix="/api/v1", tags=["Client Workspace"])
+# GET /templates stays readable for Client Portal IDEA selector; mutating template routes enforce require_developer_auth
 app.include_router(templates.router, prefix="/api/v1", tags=["Feature Templates"])

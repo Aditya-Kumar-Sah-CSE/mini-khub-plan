@@ -4,6 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.security import require_developer_auth
 from app.db.migrations import seed_templates
 from app.db.session import get_db
 from app.services.buildflow import api_cache
@@ -242,7 +243,12 @@ def get_template(template_id: int, db: Session = Depends(get_db)):
     return serialized
 
 
-@router.post("/templates", response_model=TemplateDetailResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/templates",
+    response_model=TemplateDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_developer_auth)],
+)
 def create_template(payload: TemplateCreate, db: Session = Depends(get_db)):
     base_slug = _slugify(payload.slug or payload.name)
     slug = base_slug
@@ -270,7 +276,11 @@ def create_template(payload: TemplateCreate, db: Session = Depends(get_db)):
     return _serialize_template(tpl, include_groups=True)
 
 
-@router.put("/templates/{template_id}", response_model=TemplateDetailResponse)
+@router.put(
+    "/templates/{template_id}",
+    response_model=TemplateDetailResponse,
+    dependencies=[Depends(require_developer_auth)],
+)
 def update_template(template_id: int, payload: TemplateUpdate, db: Session = Depends(get_db)):
     tpl = db.query(FeatureTemplate).filter(FeatureTemplate.id == template_id).first()
     if tpl is None:
@@ -296,7 +306,11 @@ def update_template(template_id: int, payload: TemplateUpdate, db: Session = Dep
     return _serialize_template(tpl, include_groups=True)
 
 
-@router.delete("/templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/templates/{template_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_developer_auth)],
+)
 def delete_template(template_id: int, db: Session = Depends(get_db)):
     tpl = db.query(FeatureTemplate).filter(FeatureTemplate.id == template_id).first()
     if tpl is None:

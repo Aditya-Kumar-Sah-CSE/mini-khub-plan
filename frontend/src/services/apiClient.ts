@@ -52,6 +52,33 @@ interface CacheEntry {
 const inFlightRequests = new Map<string, Promise<unknown>>();
 const responseCache = new Map<string, CacheEntry>();
 
+const DEV_TOKEN_STORAGE_KEY = 'buildflow_dev_token';
+let onUnauthorizedHandler: (() => void) | null = null;
+
+export function getDevAuthToken(): string | null {
+  try {
+    return window.localStorage.getItem(DEV_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setDevAuthToken(token: string | null): void {
+  try {
+    if (token) {
+      window.localStorage.setItem(DEV_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(DEV_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in private browsing
+  }
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorizedHandler = handler;
+}
+
 export function invalidateApiCache(prefix?: string): void {
   if (!prefix) {
     responseCache.clear();
@@ -67,6 +94,7 @@ export function invalidateApiCache(prefix?: string): void {
 
 function getCacheTtlMs(path: string): number {
   if (import.meta.env.MODE === 'test') return 0;
+  if (path.startsWith('/auth/')) return 0;
   if (path.startsWith('/client/')) return 0; // Never cache private client tokens across reloads
   if (path.startsWith('/templates')) return 5 * 60 * 1000; // 5 min (static catalog)
   if (path.startsWith('/feature-categories')) return 5 * 60 * 1000;
@@ -96,6 +124,12 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   if (init?.body !== undefined && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
+  if (!normalizedPath.startsWith('/client/')) {
+    const token = getDevAuthToken();
+    if (token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+  }
 
   const runFetch = async (): Promise<T> => {
     const response = await fetch(fullUrl, {
@@ -115,6 +149,15 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       }
       if (response.status === 404 && message === 'Not Found') {
         message = `Not Found (${fullUrl})`;
+      }
+      if (
+        response.status === 401 &&
+        !normalizedPath.startsWith('/auth/') &&
+        !normalizedPath.startsWith('/client/')
+      ) {
+        setDevAuthToken(null);
+        responseCache.clear();
+        onUnauthorizedHandler?.();
       }
       throw new Error(message);
     }
@@ -232,6 +275,23 @@ export interface CreateTaskPayload {
 export type UpdateTaskPayload = Partial<CreateTaskPayload>;
 
 export const apiClient = {
+  getAuthStatus(): Promise<{ auth_required: boolean; authenticated: boolean }> {
+    return requestJson('/auth/status');
+  },
+
+  loginDeveloper(
+    password: string
+  ): Promise<{ token: string; expires_at: string | null; auth_required: boolean }> {
+    return requestJson('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+  },
+
+  logoutDeveloper(): Promise<{ ok: boolean }> {
+    return requestJson('/auth/logout', { method: 'POST' });
+  },
+
   getDashboard(): Promise<DashboardData> {
     return requestJson<DashboardData>('/dashboard');
   },

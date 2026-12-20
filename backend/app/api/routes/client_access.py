@@ -5,7 +5,7 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.api.routes.templates import resolve_project_template
-from app.core.security import enforce_public_rate_limit
+from app.core.security import enforce_public_rate_limit, require_developer_auth
 from app.core.storage import (
     delete_stored_idea_image,
     resolve_local_idea_image,
@@ -63,7 +63,11 @@ from app.services.buildflow import (
 router = APIRouter()
 
 
-@router.get("/projects/{project_id}/share-links", response_model=list[ShareTokenSummaryResponse])
+@router.get(
+    "/projects/{project_id}/share-links",
+    response_model=list[ShareTokenSummaryResponse],
+    dependencies=[Depends(require_developer_auth)],
+)
 def list_project_share_links(project_id: int, db: Session = Depends(get_db)):
     get_project_or_404(db, project_id)
     tokens = (
@@ -79,6 +83,7 @@ def list_project_share_links(project_id: int, db: Session = Depends(get_db)):
     "/projects/{project_id}/share-links",
     response_model=ShareTokenCreatedResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_developer_auth)],
 )
 def generate_project_share_link(
     project_id: int, payload: ShareTokenCreate, db: Session = Depends(get_db)
@@ -96,7 +101,11 @@ def generate_project_share_link(
     return created
 
 
-@router.post("/share-links/{token_id}/revoke", response_model=ShareTokenSummaryResponse)
+@router.post(
+    "/share-links/{token_id}/revoke",
+    response_model=ShareTokenSummaryResponse,
+    dependencies=[Depends(require_developer_auth)],
+)
 def revoke_share_link(token_id: int, db: Session = Depends(get_db)):
     tok = db.query(ProjectShareToken).filter(ProjectShareToken.id == token_id).first()
     if tok is None:

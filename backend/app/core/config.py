@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     SUPABASE_URL: Optional[str] = None
     SUPABASE_SERVICE_ROLE_KEY: Optional[str] = None
     SUPABASE_STORAGE_BUCKET: str = "project-ideas"
+    ADMIN_PASSWORD: Optional[str] = None
+    AUTH_SECRET: Optional[str] = None
+    AUTH_TOKEN_TTL_HOURS: int = 168
 
     model_config = SettingsConfigDict(
         env_file=str(_DEFAULT_ENV_FILE) if _DEFAULT_ENV_FILE.exists() else ".env",

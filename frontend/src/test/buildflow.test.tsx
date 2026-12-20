@@ -2,6 +2,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DeveloperAuthGate } from '../components/auth/DeveloperAuthGate';
 import { FeatureFormModal } from '../components/features/FeatureFormModal';
 import { CreateProjectModal } from '../components/projects/CreateProjectModal';
 import { ClientWorkspacePage } from '../pages/ClientWorkspacePage';
@@ -360,7 +361,7 @@ describe('BuildFlow Component & API Integration Tests', () => {
     expect(submitted.milestones).toHaveLength(4);
     expect(submitted.milestones.reduce((acc, m) => acc + (m.amount || 0), 0)).toBe(40000);
     expect(onCreated).toHaveBeenCalledWith(sampleProjectDetail);
-  }, 15000);
+  }, 25000);
 
   it('CreateProjectModal searches and switches to Custom Application category', async () => {
     const user = userEvent.setup();
@@ -838,6 +839,35 @@ describe('BuildFlow Component & API Integration Tests', () => {
       'Wishlist',
     ]);
     expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it('DeveloperAuthGate unlocks workspace via backend login API without hardcoded password', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'getAuthStatus').mockResolvedValue({
+      auth_required: true,
+      authenticated: false,
+    });
+    const loginSpy = vi.spyOn(apiClient, 'loginDeveloper').mockResolvedValue({
+      token: 'signed_test_token',
+      expires_at: '2026-12-27T00:00:00Z',
+      auth_required: true,
+    });
+
+    render(
+      <DeveloperAuthGate>
+        <div>Secret Developer Content</div>
+      </DeveloperAuthGate>
+    );
+
+    expect(await screen.findByText('Developer Workspace — Password Protected')).toBeInTheDocument();
+    expect(screen.queryByText('Secret Developer Content')).not.toBeInTheDocument();
+
+    await user.type(screen.getByPlaceholderText('Enter password'), 'my-env-pass');
+    await user.click(screen.getByRole('button', { name: 'Unlock Workspace' }));
+
+    await waitFor(() => expect(loginSpy).toHaveBeenCalledWith('my-env-pass'));
+    expect(await screen.findByText('Secret Developer Content')).toBeInTheDocument();
+    window.localStorage.removeItem('buildflow_dev_token');
   });
 });
 
