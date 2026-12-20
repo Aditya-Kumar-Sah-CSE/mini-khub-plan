@@ -128,8 +128,7 @@ function hydrateChecklist(
     });
   });
 
-  const defaultOpen = groups.find((g) => g.isCore) ?? groups[0] ?? null;
-  return { groups, items, defaultOpenGroupId: defaultOpen ? defaultOpen.localId : null };
+  return { groups, items, defaultOpenGroupId: null };
 }
 
 interface FeatureTemplateChecklistProps {

@@ -167,9 +167,8 @@ const CreateProjectModalInner: React.FC<{
     const hydrated = hydrateFromTemplate(tpl);
     setGroups(hydrated.groups);
     setItems(hydrated.items);
-    // Single-open accordion: open the Core/first group by default
-    const defaultOpen = hydrated.groups.find((g) => g.isCore) ?? hydrated.groups[0] ?? null;
-    setOpenGroupId(defaultOpen ? defaultOpen.localId : null);
+    // Single-open accordion: keep all groups closed by default
+    setOpenGroupId(null);
     setFeatureSearch('');
     setPriceDrafts({});
     syncMilestonesToBudget(
@@ -242,8 +241,7 @@ const CreateProjectModalInner: React.FC<{
     const hydrated = hydrateFromTemplate(selectedTemplate);
     setGroups(hydrated.groups);
     setItems(hydrated.items);
-    const defaultOpen = hydrated.groups.find((g) => g.isCore) ?? hydrated.groups[0] ?? null;
-    setOpenGroupId(defaultOpen ? defaultOpen.localId : null);
+    setOpenGroupId(null);
     setFeatureSearch('');
     setPriceDrafts({});
     syncMilestonesToBudget(hydrated.groups, hydrated.items, pricingMode, '0', '0');

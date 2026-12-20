@@ -40,7 +40,7 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
   onNotify,
 }) => {
   const [catalogSearch, setCatalogSearch] = useState('');
-  const [openCatalogSlug, setOpenCatalogSlug] = useState<string | null | undefined>(undefined);
+  const [openCatalogSlug, setOpenCatalogSlug] = useState<string | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -68,9 +68,6 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
     () => allItems.reduce((acc, it) => acc + Number(it.default_price ?? 0), 0),
     [allItems]
   );
-
-  const defaultOpenSlug =
-    (catalogGroups.find((g) => g.is_core) ?? catalogGroups[0])?.slug ?? null;
 
   const toggleItem = (item: ClientTemplateItem) => {
     if (!allowRequests || item.already_added || item.already_requested) return;
@@ -233,9 +230,7 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
                 : group.items;
               if (term && visibleItems.length === 0) return null;
 
-              const activeSlug =
-                openCatalogSlug === undefined ? defaultOpenSlug : openCatalogSlug;
-              const isExpanded = term ? true : activeSlug === group.slug;
+              const isExpanded = term ? true : openCatalogSlug === group.slug;
 
               const availInGroup = group.items.filter(
                 (it) => !it.already_added && !it.already_requested
@@ -275,10 +270,9 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
                         type="button"
                         aria-expanded={isExpanded}
                         onClick={() =>
-                          setOpenCatalogSlug((prev) => {
-                            const current = prev === undefined ? defaultOpenSlug : prev;
-                            return current === group.slug ? null : group.slug;
-                          })
+                          setOpenCatalogSlug((prev) =>
+                            prev === group.slug ? null : group.slug
+                          )
                         }
                         className="flex items-center gap-1.5 text-left min-w-0"
                       >

@@ -283,9 +283,16 @@ describe('BuildFlow Component & API Integration Tests', () => {
       <CreateProjectModal isOpen onClose={vi.fn()} onCreated={onCreated} />
     );
 
-    // Wait for E-Commerce template to hydrate (Core Setup preselected = ₹25,000)
-    expect(await screen.findByText('Project Architecture')).toBeInTheDocument();
+    // Wait for E-Commerce template to hydrate (all groups closed by default, Core Setup preselected = ₹25,000)
+    const coreSetupBtn = await screen.findByRole('button', { name: /^Core Setup/i });
+    expect(coreSetupBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Project Architecture')).not.toBeInTheDocument();
     expect(screen.getAllByText('₹25,000').length).toBeGreaterThan(0);
+
+    // Expanding Core Setup reveals its features
+    await user.click(coreSetupBtn);
+    expect(coreSetupBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Project Architecture')).toBeInTheDocument();
 
     // Validation rejects missing name
     await user.click(screen.getByRole('button', { name: /Create Project ·/i }));
@@ -369,7 +376,11 @@ describe('BuildFlow Component & API Integration Tests', () => {
       <CreateProjectModal isOpen onClose={vi.fn()} onCreated={vi.fn()} />
     );
 
-    expect(await screen.findByText('Project Architecture')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Core Setup/i })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    expect(screen.queryByText('Project Architecture')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Select application category' }));
     await user.type(screen.getByPlaceholderText(/Search 13 categories/i), 'Custom');
     await user.click(screen.getByRole('button', { name: /Custom Application/i }));
@@ -783,6 +794,12 @@ describe('BuildFlow Component & API Integration Tests', () => {
 
     expect(await screen.findByText('No approved features yet.')).toBeInTheDocument();
     expect(screen.getByText('Default Feature Catalog & Pricing')).toBeInTheDocument();
+    // All catalog groups start closed by default
+    expect(screen.getByRole('button', { name: /Core Setup/i })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    expect(screen.queryByText('Project Architecture')).not.toBeInTheDocument();
 
     // Select entire category -> 2 selected (₹7,000) -> open confirmation modal -> submit once
     await user.click(screen.getByRole('checkbox', { name: 'Select category Core Setup' }));
@@ -819,11 +836,17 @@ describe('BuildFlow Component & API Integration Tests', () => {
       />
     );
 
-    expect(await screen.findByText('Project Architecture')).toBeInTheDocument();
+    const coreSetupBtn = await screen.findByRole('button', { name: /Core Setup/i });
+    expect(coreSetupBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Project Architecture')).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Feature Template Checklist/i })).toHaveAttribute(
       'aria-selected',
       'true'
     );
+
+    // Expanding Core Setup reveals its items, then expanding Shopping Experience auto-closes Core Setup
+    await user.click(coreSetupBtn);
+    expect(screen.getByText('Project Architecture')).toBeInTheDocument();
 
     // Expand Shopping Experience accordion -> auto-closes Core Setup, select Wishlist (₹3,500) -> 2 selected (₹28,500)
     await user.click(screen.getByRole('button', { name: /Shopping Experience/i }));
