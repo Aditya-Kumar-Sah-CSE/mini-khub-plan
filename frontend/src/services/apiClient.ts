@@ -441,6 +441,18 @@ export const apiClient = {
     });
   },
 
+  bulkUpdateFeatures(payload: {
+    feature_ids: number[];
+    status?: string;
+    discount_percent?: number;
+    reason?: string;
+  }): Promise<ProjectFeature[]> {
+    return requestJson<ProjectFeature[]>('/features/bulk', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
   deleteFeature(featureId: number): Promise<void> {
     return requestJson<void>(`/features/${featureId}`, { method: 'DELETE' });
   },

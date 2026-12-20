@@ -615,6 +615,13 @@ class FeatureBatchCreate(BaseModel):
     add_to_project_budget: bool = True
 
 
+class FeatureBulkUpdate(BaseModel):
+    feature_ids: list[int] = Field(..., min_length=1, max_length=200)
+    status: Optional[FeatureStatusType] = None
+    discount_percent: Optional[Decimal] = Field(default=None, ge=0, le=100)
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
 class ClientFeatureItemResponse(BaseModel):
     id: int
     title: str

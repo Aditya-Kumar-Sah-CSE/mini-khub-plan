@@ -1112,3 +1112,83 @@ def test_batch_approve_client_requests_with_percentage_discount(client):
     )
     assert dup.status_code == 409
 
+
+def test_bulk_update_features_status_and_discount(client):
+    proj = _create_sample_project(client, "Bulk Features App")
+    pid = proj["project"]["id"]
+    token = proj["newly_generated_token"]["raw_token"]
+    initial_budget = proj["project"]["total_budget"]
+
+    added = client.post(
+        f"/api/v1/projects/{pid}/features/batch",
+        json={
+            "add_to_project_budget": True,
+            "features": [
+                {
+                    "title": "Bulk Alpha",
+                    "category_slug": "basic",
+                    "priority": "high",
+                    "default_price": 2000,
+                    "quantity": 1,
+                    "price": 2000,
+                },
+                {
+                    "title": "Bulk Beta",
+                    "category_slug": "additional",
+                    "priority": "medium",
+                    "default_price": 3000,
+                    "quantity": 1,
+                    "price": 3000,
+                },
+            ],
+        },
+    )
+    assert added.status_code == 201, added.text
+    f_ids = [f["id"] for f in added.json()]
+
+    # Empty mutation rejected with 400
+    assert client.patch("/api/v1/features/bulk", json={"feature_ids": f_ids}).status_code == 400
+
+    # Status-only update preserves pricing
+    r_status = client.patch(
+        "/api/v1/features/bulk",
+        json={"feature_ids": f_ids, "status": "in_progress"},
+    )
+    assert r_status.status_code == 200, r_status.text
+    assert {f["status"] for f in r_status.json()} == {"in_progress"}
+    assert sum(f["price"] for f in r_status.json()) == 5000.0
+
+    # Status + 50% discount updates prices, budget delta, and client portal payload
+    r_disc = client.patch(
+        "/api/v1/features/bulk",
+        json={"feature_ids": f_ids, "status": "completed", "discount_percent": 50},
+    )
+    assert r_disc.status_code == 200, r_disc.text
+    by_title = {f["title"]: f for f in r_disc.json()}
+    assert by_title["Bulk Alpha"]["status"] == "completed"
+    assert by_title["Bulk Alpha"]["default_price"] == 2000.0
+    assert by_title["Bulk Alpha"]["custom_price"] == 1000.0
+    assert by_title["Bulk Alpha"]["price"] == 1000.0
+    assert by_title["Bulk Beta"]["custom_price"] == 1500.0
+
+    detail = client.get(f"/api/v1/projects/{pid}").json()
+    assert detail["project"]["total_budget"] == round(initial_budget + 2500.0, 2)
+
+    ws = client.get(f"/api/v1/client/{token}").json()
+    ws_alpha = next(f for f in ws["features"] if f["title"] == "Bulk Alpha")
+    assert ws_alpha["default_price"] == 2000.0
+    assert ws_alpha["custom_price"] == 1000.0
+    assert ws_alpha["price"] == 1000.0
+
+    # Setting discount_percent=0 restores default pricing
+    r_restore = client.patch(
+        "/api/v1/features/bulk",
+        json={"feature_ids": f_ids, "discount_percent": 0},
+    )
+    assert r_restore.status_code == 200
+    assert all(f["custom_price"] is None for f in r_restore.json())
+    assert sum(f["price"] for f in r_restore.json()) == 5000.0
+    assert client.get(f"/api/v1/projects/{pid}").json()["project"]["total_budget"] == round(
+        initial_budget + 5000.0, 2
+    )
+

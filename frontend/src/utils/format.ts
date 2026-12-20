@@ -13,6 +13,15 @@ export function formatCurrency(amount: number, currency = 'INR'): string {
   return `${upper} ${Math.round(safeAmount).toLocaleString('en-US')}`;
 }
 
+export function formatPercent(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  const roundedInt = Math.round(safe);
+  if (Math.abs(safe - roundedInt) < 0.05) {
+    return `${roundedInt}%`;
+  }
+  return `${Number(safe.toFixed(1))}%`;
+}
+
 export function formatShortDate(value?: string | null): string {
   if (!value) return 'TBD';
   const parsed = new Date(value.length === 10 ? `${value}T00:00:00` : value);

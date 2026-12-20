@@ -7,12 +7,14 @@ from sqlalchemy.orm import Session, joinedload
 from app.db.session import get_db
 from app.models.client_portal import ClientRequest
 from app.models.feature import FeatureCategory, ProjectFeature
+from app.models.project import Project
 from app.schemas.buildflow import (
     ApproveClientRequestPayload,
     BatchApproveClientRequestsPayload,
     BatchApproveClientRequestsResponse,
     ClientRequestResponse,
     FeatureBatchCreate,
+    FeatureBulkUpdate,
     FeatureCategoryResponse,
     FeatureCreate,
     FeatureResponse,
@@ -227,6 +229,130 @@ def create_features_batch(
     for f in created:
         db.refresh(f)
     return [serialize_feature(f) for f in created]
+
+
+@router.patch("/features/bulk", response_model=list[FeatureResponse])
+def bulk_update_features(payload: FeatureBulkUpdate, db: Session = Depends(get_db)):
+    if payload.status is None and payload.discount_percent is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide status or discount_percent to update features.",
+        )
+
+    unique_ids = list(dict.fromkeys(payload.feature_ids))
+    features = (
+        db.query(ProjectFeature)
+        .filter(ProjectFeature.id.in_(unique_ids))
+        .all()
+    )
+    if not features:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No matching features found",
+        )
+
+    by_project: dict[int, list[ProjectFeature]] = {}
+    budget_deltas: dict[int, Decimal] = {}
+    discount_pct = (
+        Decimal(str(payload.discount_percent))
+        if payload.discount_percent is not None
+        else None
+    )
+    multiplier = (
+        (Decimal("100") - discount_pct) / Decimal("100")
+        if discount_pct is not None
+        else None
+    )
+
+    for feature in features:
+        by_project.setdefault(feature.project_id, []).append(feature)
+
+        if payload.status is not None:
+            feature.status = payload.status
+            feature.completed_at = utcnow_naive() if payload.status == "completed" else None
+
+        if discount_pct is not None and multiplier is not None:
+            qty = int(feature.quantity or 1)
+            old_price = Decimal(str(feature.price or 0)).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            raw_default = (
+                Decimal(str(feature.default_price))
+                if feature.default_price is not None and Decimal(str(feature.default_price)) > 0
+                else (old_price / qty if qty > 0 else old_price)
+            )
+            orig_unit = raw_default.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            new_unit = (orig_unit * multiplier).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            new_price = (new_unit * qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            has_discount = discount_pct > 0 and orig_unit > 0 and new_unit != orig_unit
+
+            feature.default_price = orig_unit
+            feature.custom_price = new_unit if has_discount else None
+            feature.price = new_price
+
+            budget_deltas[feature.project_id] = (
+                budget_deltas.get(feature.project_id, Decimal("0.00"))
+                + (new_price - old_price)
+            )
+
+    for pid, proj_features in by_project.items():
+        project = db.query(Project).filter(Project.id == pid).first()
+        if project is None:
+            continue
+        delta = budget_deltas.get(pid, Decimal("0.00"))
+        if discount_pct is not None and delta != 0:
+            old_total = Decimal(str(project.total_budget or 0))
+            project.negotiated_budget = max(
+                Decimal("0.00"),
+                (Decimal(str(project.negotiated_budget or 0)) + delta).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                ),
+            )
+            project.total_budget = max(
+                Decimal("0.00"),
+                (old_total + delta).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+            )
+            pct_label = (
+                f"{float(discount_pct):g}% discount"
+                if discount_pct > 0
+                else "restored default pricing"
+            )
+            log_pricing_change(
+                db,
+                project_id=pid,
+                change_type="feature_bulk_discount",
+                field_name="total_budget",
+                old_value=f"{float(old_total):.2f}",
+                new_value=f"{float(project.total_budget):.2f}",
+                reason=payload.reason
+                or f"Bulk updated {len(proj_features)} features ({pct_label})",
+            )
+
+        summary_parts: list[str] = []
+        if payload.status is not None:
+            summary_parts.append(f"status → {payload.status.replace('_', ' ')}")
+        if discount_pct is not None:
+            summary_parts.append(
+                f"{float(discount_pct):g}% discount"
+                if discount_pct > 0
+                else "default pricing restored"
+            )
+        log_activity(
+            db,
+            project_id=pid,
+            event_type="feature",
+            title=f"Bulk updated {len(proj_features)} feature{'s' if len(proj_features) != 1 else ''}",
+            description=", ".join(summary_parts),
+            entity_type="project",
+            entity_id=pid,
+        )
+
+    db.commit()
+    for f in features:
+        db.refresh(f)
+    return [serialize_feature(f) for f in features]
 
 
 @router.patch("/features/{feature_id}", response_model=FeatureResponse)

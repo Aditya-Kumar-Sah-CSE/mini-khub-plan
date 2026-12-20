@@ -422,9 +422,9 @@ describe('BuildFlow Component & API Integration Tests', () => {
       created_at: '2026-12-20T10:00:00',
       updated_at: '2026-12-20T10:00:00',
     });
-    const updateFeatSpy = vi
-      .spyOn(apiClient, 'updateFeature')
-      .mockResolvedValue({ ...sampleFeature, status: 'completed' });
+    const bulkSpy = vi
+      .spyOn(apiClient, 'bulkUpdateFeatures')
+      .mockResolvedValue([{ ...sampleFeature, status: 'completed' }]);
 
     render(
       <MemoryRouter>
@@ -438,11 +438,74 @@ describe('BuildFlow Component & API Integration Tests', () => {
     await waitFor(() => expect(approveSpy).toHaveBeenCalledTimes(1));
 
     const checkbox = await screen.findByRole('checkbox', {
-      name: 'Mark Homepage & Hero completed',
+      name: 'Select feature Homepage & Hero',
     });
     await user.click(checkbox);
+    await user.click(screen.getByRole('button', { name: 'Mark Completed' }));
     await waitFor(() =>
-      expect(updateFeatSpy).toHaveBeenCalledWith(10, { status: 'completed' })
+      expect(bulkSpy).toHaveBeenCalledWith({
+        feature_ids: [10],
+        status: 'completed',
+      })
+    );
+  });
+
+  it('FeaturesPage supports Select All for bulk status updates and % discount', async () => {
+    const user = userEvent.setup();
+    const secondFeature: ProjectFeature = {
+      ...sampleFeature,
+      id: 11,
+      title: 'Wishlist Module',
+      default_price: 2000,
+      custom_price: null,
+      price: 2000,
+    };
+    const firstFeature: ProjectFeature = {
+      ...sampleFeature,
+      default_price: 3000,
+      custom_price: null,
+      price: 3000,
+    };
+    vi.spyOn(apiClient, 'getProjects').mockResolvedValue({ items: [sampleProject], total: 1 });
+    vi.spyOn(apiClient, 'getFeatures').mockResolvedValue([firstFeature, secondFeature]);
+    vi.spyOn(apiClient, 'getClientRequests').mockResolvedValue([]);
+    const bulkSpy = vi
+      .spyOn(apiClient, 'bulkUpdateFeatures')
+      .mockResolvedValue([firstFeature, secondFeature]);
+
+    render(
+      <MemoryRouter>
+        <FeaturesPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Homepage & Hero')).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: /Compact Table/i }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select all features' }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Mark In Progress' }));
+    await waitFor(() =>
+      expect(bulkSpy).toHaveBeenCalledWith({
+        feature_ids: [10, 11],
+        status: 'in_progress',
+      })
+    );
+
+    // Re-select all and apply 50% discount
+    const selectAllAgain = await screen.findByRole('checkbox', {
+      name: 'Select all features',
+    });
+    await user.click(selectAllAgain);
+    const discInput = screen.getByLabelText('Feature discount percentage');
+    await user.type(discInput, '50');
+    expect(screen.getByText(/Save ₹2,500 \(50% off\)/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Apply %' }));
+    await waitFor(() =>
+      expect(bulkSpy).toHaveBeenCalledWith({
+        feature_ids: [10, 11],
+        discount_percent: 50,
+      })
     );
   });
 
@@ -727,9 +790,10 @@ describe('BuildFlow Component & API Integration Tests', () => {
 
     expect(await screen.findByText('NovaMart E-Commerce')).toBeInTheDocument();
     expect(screen.getByText('78%')).toBeInTheDocument();
-    // Discounted feature shows original strikethrough price + Save badge; markup is not exposed
+    // Discounted feature shows original strikethrough price + Save badge with % off; markup is not exposed
     expect(screen.getAllByText('₹30,000').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Save ₹5,000').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('Save ₹5,000 (16.7% off)')).toBeInTheDocument();
+    expect(screen.getByText('Save ₹5,000 (13.9% off)')).toBeInTheDocument();
     expect(screen.queryByText(/\+₹2,000/)).not.toBeInTheDocument();
     expect(window.localStorage.getItem('buildflow_client_pwa_path')).toBe(
       '/client/project/bf_test_token'

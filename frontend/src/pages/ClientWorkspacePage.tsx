@@ -17,7 +17,7 @@ import { ErrorBanner, LoadingSkeleton, ToastBanner } from '../components/common/
 import { StatusBadge } from '../components/common/StatusBadge';
 import { apiClient } from '../services/apiClient';
 import type { ClientWorkspaceData } from '../types/buildflow';
-import { extractErrorMessage, formatCurrency, formatShortDate } from '../utils/format';
+import { extractErrorMessage, formatCurrency, formatPercent, formatShortDate } from '../utils/format';
 
 type PortalTab = 'idea' | 'features';
 
@@ -120,8 +120,8 @@ export const ClientWorkspacePage: React.FC = () => {
     const qty = feat.quantity && feat.quantity > 0 ? feat.quantity : 1;
     const defaultTotal = Number(feat.default_price ?? feat.price) * qty;
     const diff = defaultTotal - Number(feat.price);
-    if (diff < 0.5) return null;
-    return { defaultTotal, diff };
+    if (defaultTotal <= 0 || diff < 0.5) return null;
+    return { defaultTotal, diff, percent: (diff / defaultTotal) * 100 };
   };
 
   const approvedTotal = (data?.features ?? []).reduce(
@@ -241,13 +241,14 @@ export const ClientWorkspacePage: React.FC = () => {
                     <span className="font-title text-title-md text-primary">
                       {formatCurrency(approvedTotal, data.currency)} Total
                     </span>
-                    {totalSaved >= 0.5 && (
-                      <div className="flex items-center gap-1.5 text-label-sm font-label">
+                    {totalSaved >= 0.5 && approvedDefaultTotal > 0 && (
+                      <div className="flex flex-wrap items-center justify-end gap-1.5 text-label-sm font-label">
                         <span className="line-through text-on-surface-variant">
                           {formatCurrency(approvedDefaultTotal, data.currency)}
                         </span>
                         <span className="px-1.5 py-0.5 rounded-sm bg-success-container text-on-success-container">
-                          Save {formatCurrency(totalSaved, data.currency)}
+                          Save {formatCurrency(totalSaved, data.currency)} (
+                          {formatPercent((totalSaved / approvedDefaultTotal) * 100)} off)
                         </span>
                       </div>
                     )}
@@ -297,12 +298,13 @@ export const ClientWorkspacePage: React.FC = () => {
                                 )}
                               </span>
                               {savings && (
-                                <div className="flex items-center gap-1.5 text-label-sm font-label mt-0.5">
+                                <div className="flex flex-wrap items-center justify-start sm:justify-end gap-1.5 text-label-sm font-label mt-0.5">
                                   <span className="line-through text-on-surface-variant">
                                     {formatCurrency(savings.defaultTotal, data.currency)}
                                   </span>
                                   <span className="px-1.5 py-0.5 rounded-sm bg-success-container text-on-success-container">
-                                    Save {formatCurrency(savings.diff, data.currency)}
+                                    Save {formatCurrency(savings.diff, data.currency)} (
+                                    {formatPercent(savings.percent)} off)
                                   </span>
                                 </div>
                               )}
