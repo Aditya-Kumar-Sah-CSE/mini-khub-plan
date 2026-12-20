@@ -582,28 +582,33 @@ describe('BuildFlow Component & API Integration Tests', () => {
       feedback_items: [],
     };
     vi.spyOn(apiClient, 'getClientWorkspace').mockResolvedValue(wsData);
-    const reqSpy = vi.spyOn(apiClient, 'submitClientRequest').mockResolvedValue({
-      id: 1,
+    const saveIdeaSpy = vi.spyOn(apiClient, 'saveClientIdea').mockResolvedValue({
       project_id: 1,
-      title: 'Gift Wrap',
-      description: 'Add gift note',
-      priority: 'medium',
-      estimated_cost: null,
-      suggested_deadline: null,
-      status: 'requested',
-      converted_feature_id: null,
-      developer_notes: null,
-      created_at: '2026-12-20T10:00:00',
-      updated_at: '2026-12-20T10:00:00',
-    });
-    const fbSpy = vi.spyOn(apiClient, 'submitClientFeedback').mockResolvedValue({
-      id: 1,
-      project_id: 1,
-      author_name: 'Aarav Retail',
-      rating: 5,
-      category: 'design',
-      message: 'Great UI',
-      created_at: '2026-12-20T10:00:00',
+      overall_idea: 'Custom storefront with UPI',
+      updated_by: 'Aarav Retail',
+      updated_at: '2026-12-20T12:00:00',
+      notes: [
+        {
+          id: 1,
+          project_id: 1,
+          title: 'Launch Goal',
+          description: 'Ship MVP fast',
+          created_at: '2026-12-20T12:00:00',
+          updated_at: '2026-12-20T12:00:00',
+        },
+      ],
+      links: [
+        {
+          id: 1,
+          project_id: 1,
+          title: 'Figma',
+          url: 'https://www.figma.com/file/abc',
+          description: null,
+          created_at: '2026-12-20T12:00:00',
+          updated_at: '2026-12-20T12:00:00',
+        },
+      ],
+      images: [],
     });
 
     render(
@@ -616,15 +621,29 @@ describe('BuildFlow Component & API Integration Tests', () => {
 
     expect(await screen.findByText('NovaMart E-Commerce')).toBeInTheDocument();
     expect(screen.getByText('78%')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /IDEA/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /FEATURES/i })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /Request New Feature/i }));
-    await user.type(screen.getByPlaceholderText(/Gift Wrapping/i), 'Gift Wrap');
-    await user.click(screen.getByRole('button', { name: 'Submit Request' }));
-    await waitFor(() => expect(reqSpy).toHaveBeenCalledTimes(1));
+    // Switch to IDEA section, edit idea + add note + add reference link + save (no delete idea button!)
+    await user.click(screen.getByRole('tab', { name: /IDEA/i }));
+    await user.type(screen.getByLabelText('Overall Project Idea'), 'Custom storefront with UPI');
+    expect(screen.queryByRole('button', { name: /Delete Idea/i })).not.toBeInTheDocument();
 
-    await user.type(screen.getByPlaceholderText(/Share design feedback/i), 'Great UI');
-    await user.click(screen.getByRole('button', { name: 'Submit Feedback' }));
-    await waitFor(() => expect(fbSpy).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: /Add Note/i }));
+    await user.type(screen.getByPlaceholderText(/Note title/i), 'Launch Goal');
+    await user.type(screen.getByPlaceholderText(/Write details/i), 'Ship MVP fast');
+    await user.click(within(screen.getByRole('region', { name: 'Project Idea' })).getAllByRole('button', { name: 'Add Note' })[1]);
+
+    await user.click(screen.getByRole('button', { name: /Add Reference Link/i }));
+    await user.type(screen.getByPlaceholderText(/Link Title/i), 'Figma');
+    await user.type(screen.getByPlaceholderText(/https:\/\/www.figma.com/i), 'https://www.figma.com/file/abc');
+    await user.click(screen.getByRole('button', { name: 'Add Link' }));
+
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(saveIdeaSpy).toHaveBeenCalledTimes(1));
+    expect(saveIdeaSpy.mock.calls[0][1].overall_idea).toBe('Custom storefront with UPI');
+    expect(saveIdeaSpy.mock.calls[0][1].links).toHaveLength(1);
+    expect(saveIdeaSpy.mock.calls[0][1].notes).toHaveLength(1);
   });
 
   it('SettingsPage updates developer preferences and apiClient formats requests properly', async () => {
@@ -668,7 +687,7 @@ describe('BuildFlow Component & API Integration Tests', () => {
     expect(normalizeApiBaseUrl('')).toBe('http://localhost:8000/api/v1');
   });
 
-  it('ClientWorkspacePage displays default feature catalog with prices and pre-fills request form', async () => {
+  it('ClientWorkspacePage supports multi-select catalog submission in one batch request', async () => {
     const user = userEvent.setup();
     const wsData: ClientWorkspaceData = {
       project_id: 1,
@@ -710,10 +729,22 @@ describe('BuildFlow Component & API Integration Tests', () => {
           is_core: true,
           items: [
             {
+              template_item_id: 101,
               title: 'Project Architecture',
               description: 'Initial architecture setup',
               default_price: 4000,
               estimated_days: 2,
+              priority: 'high',
+              is_required: true,
+              already_added: false,
+              already_requested: false,
+            },
+            {
+              template_item_id: 102,
+              title: 'Responsive Layout',
+              description: 'Mobile-first layout',
+              default_price: 3000,
+              estimated_days: 1.5,
               priority: 'high',
               is_required: true,
               already_added: false,
@@ -724,6 +755,11 @@ describe('BuildFlow Component & API Integration Tests', () => {
       ],
     };
     vi.spyOn(apiClient, 'getClientWorkspace').mockResolvedValue(wsData);
+    const batchSpy = vi.spyOn(apiClient, 'submitClientRequestsBatch').mockResolvedValue({
+      created: [],
+      skipped_titles: [],
+      total_estimated_cost: 7000,
+    });
 
     render(
       <MemoryRouter initialEntries={['/client/project/bf_ecom_token']}>
@@ -733,12 +769,26 @@ describe('BuildFlow Component & API Integration Tests', () => {
       </MemoryRouter>
     );
 
-    expect(await screen.findByText('Default Feature Catalog & Pricing')).toBeInTheDocument();
-    expect(screen.getByText('Project Architecture')).toBeInTheDocument();
-    expect(screen.getAllByText('₹4,000').length).toBeGreaterThan(0);
+    expect(await screen.findByText('No approved features yet.')).toBeInTheDocument();
+    expect(screen.getByText('Default Feature Catalog & Pricing')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Request' }));
-    expect(screen.getByDisplayValue('Project Architecture')).toBeInTheDocument();
+    // Select entire category -> 2 selected (₹7,000) -> open confirmation modal -> submit once
+    await user.click(screen.getByRole('checkbox', { name: 'Select category Core Setup' }));
+    expect(screen.getByText(/Estimated Total:/i)).toBeInTheDocument();
+    expect(screen.getAllByText('₹7,000').length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole('button', { name: 'Submit Selected Features' }));
+    const confirmDialog = screen.getByRole('dialog', { name: 'Confirm Feature Requests' });
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Confirm & Submit' }));
+
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
+    expect(batchSpy.mock.calls[0][1].map((i) => i.title)).toEqual([
+      'Project Architecture',
+      'Responsive Layout',
+    ]);
+    expect(
+      await screen.findByText('Your feature requests have been submitted successfully.')
+    ).toBeInTheDocument();
   });
 
   it('FeatureFormModal displays Feature Template Checklist by default and batch-adds selected features', async () => {

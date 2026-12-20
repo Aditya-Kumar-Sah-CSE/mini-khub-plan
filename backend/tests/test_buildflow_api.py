@@ -849,3 +849,130 @@ def test_client_default_catalog_privacy_and_batch_add_features(client):
     ws_hidden = client.get(f"/api/v1/client/{token}").json()
     assert ws_hidden["default_features_catalog"][0]["items"][0]["default_price"] is None
 
+
+def test_client_idea_persistence_image_upload_and_batch_feature_requests(client, tmp_path, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path / "uploads"))
+
+    created = client.post(
+        "/api/v1/projects",
+        json={
+            "name": "E-Com Portal",
+            "category": "E-Commerce Platform",
+            "client_name": "Riya",
+            "features": [],
+            "milestones": [],
+            "generate_share_link": True,
+        },
+    ).json()
+    pid = created["project"]["id"]
+    token = created["newly_generated_token"]["raw_token"]
+
+    # Reject invalid URL
+    bad_url = client.put(
+        f"/api/v1/client/{token}/idea",
+        json={
+            "overall_idea": "Storefront",
+            "notes": [],
+            "links": [{"title": "Bad", "url": "javascript:alert(1)"}],
+        },
+    )
+    assert bad_url.status_code == 422
+
+    # Save idea, note, and reference link
+    saved = client.put(
+        f"/api/v1/client/{token}/idea",
+        json={
+            "overall_idea": "Handmade crafts marketplace with UPI checkout.",
+            "notes": [{"title": "Target Audience", "description": "Artisans and gift buyers"}],
+            "links": [{"title": "Figma", "url": "https://www.figma.com/file/demo", "description": "Home mock"}],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    idea_body = saved.json()
+    assert idea_body["overall_idea"].startswith("Handmade crafts")
+    assert len(idea_body["notes"]) == 1
+    assert len(idea_body["links"]) == 1
+
+    # Confirm no DELETE route exists for overall project idea
+    assert client.delete(f"/api/v1/client/{token}/idea").status_code in (404, 405)
+
+    # Reject non-PNG disguised file
+    fake_img = client.post(
+        f"/api/v1/client/{token}/idea/images",
+        files=[("files", ("bad.png", b"not-a-real-png", "image/png"))],
+    )
+    assert fake_img.status_code == 400
+
+    # Upload valid minimal PNG (magic bytes)
+    valid_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    up_resp = client.post(
+        f"/api/v1/client/{token}/idea/images",
+        files=[("files", ("home-mock.png", valid_png, "image/png"))],
+    )
+    assert up_resp.status_code == 201, up_resp.text
+    img_id = up_resp.json()[0]["id"]
+    img_url = up_resp.json()[0]["image_url"]
+    assert img_url.startswith(f"/api/v1/uploads/ideas/{pid}/")
+
+    # Serve stored screenshot with nosniff header
+    served = client.get(img_url)
+    assert served.status_code == 200
+    assert served.headers.get("x-content-type-options") == "nosniff"
+    assert served.content == valid_png
+
+    # Developer detail endpoint shows full client_idea + screenshot reference
+    dev_detail = client.get(f"/api/v1/projects/{pid}").json()
+    assert dev_detail["client_idea"]["overall_idea"].startswith("Handmade crafts")
+    assert len(dev_detail["client_idea"]["images"]) == 1
+
+    # Delete individual screenshot succeeds
+    assert client.delete(f"/api/v1/client/{token}/idea/images/{img_id}").status_code == 204
+    assert client.get(img_url).status_code == 404
+
+    # Batch client feature requests pull authoritative catalog pricing and prevent duplicates
+    ws = client.get(f"/api/v1/client/{token}").json()
+    core_items = ws["default_features_catalog"][0]["items"]
+    it1, it2 = core_items[0], core_items[1]
+
+    batch_req = client.post(
+        f"/api/v1/client/{token}/requests/batch",
+        json={
+            "items": [
+                {"template_item_id": it1["template_item_id"], "title": it1["title"]},
+                {"template_item_id": it2["template_item_id"], "title": it2["title"]},
+                {"template_item_id": it1["template_item_id"], "title": it1["title"]},  # duplicate in batch
+            ]
+        },
+    )
+    assert batch_req.status_code == 201, batch_req.text
+    br = batch_req.json()
+    assert len(br["created"]) == 2
+    assert len(br["skipped_titles"]) == 1
+    assert br["total_estimated_cost"] == float(it1["default_price"]) + float(it2["default_price"])
+
+    # Submitting again returns 409 conflict (prevents duplicate pending requests)
+    dup_req = client.post(
+        f"/api/v1/client/{token}/requests/batch",
+        json={"items": [{"template_item_id": it1["template_item_id"], "title": it1["title"]}]},
+    )
+    assert dup_req.status_code == 409
+
+    # Requests are NOT automatically approved project features
+    ws_after = client.get(f"/api/v1/client/{token}").json()
+    assert ws_after["features_total"] == 0
+    assert ws_after["default_features_catalog"][0]["items"][0]["already_requested"] is True
+
+    # Developer approves one request -> now it appears in approved features & updates progress
+    req_id = br["created"][0]["id"]
+    app_r = client.post(
+        f"/api/v1/projects/{pid}/client-requests/{req_id}/approve",
+        json={"price": 2500, "category_slug": "client_requested"},
+    )
+    assert app_r.status_code == 200
+    ws_approved = client.get(f"/api/v1/client/{token}").json()
+    assert ws_approved["features_total"] == 1
+    assert ws_approved["features"][0]["price"] == 2500.0
+    assert ws_approved["total_budget"] == 2500.0
+

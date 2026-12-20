@@ -1,5 +1,6 @@
 import type {
   ActivityLogItem,
+  ClientBatchRequestResponse,
   ClientRequestItem,
   ClientWorkspaceData,
   DashboardData,
@@ -7,6 +8,7 @@ import type {
   FeatureCategory,
   FeatureTemplateDetail,
   FeatureTemplateSummary,
+  IdeaImage,
   InvoiceRecord,
   Milestone,
   PaymentRecord,
@@ -16,6 +18,7 @@ import type {
   PriorityLevel,
   ProjectDetail,
   ProjectFeature,
+  ProjectIdea,
   ProjectSummary,
   ShareTokenCreated,
   ShareTokenSummary,
@@ -30,6 +33,13 @@ export function normalizeApiBaseUrl(raw?: string): string {
 }
 
 export const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+
+export function resolveAssetUrl(url: string): string {
+  if (!url) return '';
+  if (url.startsWith('http://') || url.startsWith('https://')) return url;
+  const origin = API_BASE_URL.replace(/\/api\/v1$/, '');
+  return `${origin}${url.startsWith('/') ? url : `/${url}`}`;
+}
 
 // Lightweight in-flight deduplication + TTL response cache (zero external deps).
 // Prevents duplicate concurrent GET calls (e.g. WorkspaceShell + DashboardPage) and
@@ -592,6 +602,84 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  submitClientRequestsBatch(
+    token: string,
+    items: Array<{
+      template_item_id?: number | null;
+      title: string;
+      priority?: PriorityLevel;
+      description?: string | null;
+    }>
+  ): Promise<ClientBatchRequestResponse> {
+    return requestJson<ClientBatchRequestResponse>(
+      `/client/${encodeURIComponent(token)}/requests/batch`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      }
+    );
+  },
+
+  saveClientIdea(
+    token: string,
+    payload: {
+      overall_idea: string;
+      notes: Array<{ id?: number | null; title: string; description: string }>;
+      links: Array<{ id?: number | null; title: string; url: string; description?: string | null }>;
+      images?: Array<{ id: number; title: string; description?: string | null; sort_order: number }>;
+    }
+  ): Promise<ProjectIdea> {
+    return requestJson<ProjectIdea>(`/client/${encodeURIComponent(token)}/idea`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async uploadClientIdeaImages(token: string, files: File[]): Promise<IdeaImage[]> {
+    const formData = new FormData();
+    files.forEach((f) => formData.append('files', f));
+    const url = `${API_BASE_URL}/client/${encodeURIComponent(token)}/idea/images`;
+    const response = await fetch(url, { method: 'POST', body: formData });
+    if (!response.ok) {
+      let msg = `Upload failed (${response.status})`;
+      try {
+        const data = await response.json();
+        if (data?.detail) msg = String(data.detail);
+      } catch {
+        // Fallback
+      }
+      throw new Error(msg);
+    }
+    responseCache.clear();
+    return response.json() as Promise<IdeaImage[]>;
+  },
+
+  async replaceClientIdeaImage(token: string, imageId: number, file: File): Promise<IdeaImage> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const url = `${API_BASE_URL}/client/${encodeURIComponent(token)}/idea/images/${imageId}/replace`;
+    const response = await fetch(url, { method: 'POST', body: formData });
+    if (!response.ok) {
+      let msg = `Replace failed (${response.status})`;
+      try {
+        const data = await response.json();
+        if (data?.detail) msg = String(data.detail);
+      } catch {
+        // Fallback
+      }
+      throw new Error(msg);
+    }
+    responseCache.clear();
+    return response.json() as Promise<IdeaImage>;
+  },
+
+  deleteClientIdeaImage(token: string, imageId: number): Promise<void> {
+    return requestJson<void>(
+      `/client/${encodeURIComponent(token)}/idea/images/${imageId}`,
+      { method: 'DELETE' }
+    );
   },
 
   submitClientFeedback(

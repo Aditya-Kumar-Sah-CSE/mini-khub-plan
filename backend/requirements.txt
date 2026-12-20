@@ -8,3 +8,4 @@ python-dotenv
 pytest
 httpx
 psycopg[binary]
+python-multipart

@@ -309,7 +309,57 @@ export interface ProjectDetail {
   share_links: ShareTokenSummary[];
   activity_logs: ActivityLogItem[];
   pricing_history?: PricingChangeLogItem[];
+  client_idea?: ProjectIdea | null;
   newly_generated_token?: ShareTokenCreated | null;
+}
+
+export interface IdeaNote {
+  id: number;
+  project_id: number;
+  title: string;
+  description: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IdeaLink {
+  id: number;
+  project_id: number;
+  title: string;
+  url: string;
+  description?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IdeaImage {
+  id: number;
+  project_id: number;
+  title: string;
+  description?: string | null;
+  storage_provider: string;
+  image_url: string;
+  mime_type: string;
+  file_size: number;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectIdea {
+  project_id: number;
+  overall_idea: string;
+  updated_by: string;
+  updated_at?: string | null;
+  notes: IdeaNote[];
+  links: IdeaLink[];
+  images: IdeaImage[];
+}
+
+export interface ClientBatchRequestResponse {
+  created: ClientRequestItem[];
+  skipped_titles: string[];
+  total_estimated_cost: number;
 }
 
 export interface DashboardData {
@@ -352,6 +402,7 @@ export interface DeveloperSettings {
 }
 
 export interface ClientTemplateItem {
+  template_item_id?: number | null;
   title: string;
   description?: string | null;
   default_price?: number | null;
@@ -420,5 +471,6 @@ export interface ClientWorkspaceData {
   feedback_items: ClientFeedbackItem[];
   template_name?: string | null;
   default_features_catalog?: ClientTemplateGroup[];
+  client_idea?: ProjectIdea | null;
 }
 

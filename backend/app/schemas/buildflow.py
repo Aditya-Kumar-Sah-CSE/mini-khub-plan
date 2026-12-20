@@ -538,6 +538,7 @@ class ProjectDetailResponse(BaseModel):
     share_links: list[ShareTokenSummaryResponse]
     activity_logs: list[ActivityLogResponse]
     pricing_history: list[PricingChangeLogResponse] = Field(default_factory=list)
+    client_idea: Optional[ProjectIdeaResponse] = None
     newly_generated_token: Optional[ShareTokenCreatedResponse] = None
 
 
@@ -608,7 +609,109 @@ class ClientFeatureItemResponse(BaseModel):
     target_date: Optional[date] = None
 
 
+class IdeaNoteInput(BaseModel):
+    id: Optional[int] = None
+    title: str = Field(..., min_length=1, max_length=160)
+    description: str = Field(default="", max_length=4000)
+
+
+class IdeaNoteResponse(BaseModel):
+    id: int
+    project_id: int
+    title: str
+    description: str
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class IdeaLinkInput(BaseModel):
+    id: Optional[int] = None
+    title: str = Field(..., min_length=1, max_length=160)
+    url: str = Field(..., min_length=1, max_length=500)
+    description: Optional[str] = Field(None, max_length=1000)
+
+    @field_validator("url")
+    @classmethod
+    def validate_http_url(cls, value: str) -> str:
+        trimmed = value.strip()
+        if not (trimmed.startswith("https://") or trimmed.startswith("http://")):
+            raise ValueError("Reference URL must start with http:// or https://")
+        return trimmed
+
+
+class IdeaLinkResponse(BaseModel):
+    id: int
+    project_id: int
+    title: str
+    url: str
+    description: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class IdeaImageMetaInput(BaseModel):
+    id: int
+    title: str = Field(default="Design Reference", min_length=1, max_length=160)
+    description: Optional[str] = Field(None, max_length=1000)
+    sort_order: int = 0
+
+
+class IdeaImageResponse(BaseModel):
+    id: int
+    project_id: int
+    title: str
+    description: Optional[str] = None
+    storage_provider: str
+    image_url: str
+    mime_type: str
+    file_size: int
+    sort_order: int
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ProjectIdeaUpdateRequest(BaseModel):
+    overall_idea: str = Field(default="", max_length=20000)
+    notes: list[IdeaNoteInput] = Field(default_factory=list, max_length=100)
+    links: list[IdeaLinkInput] = Field(default_factory=list, max_length=100)
+    images: Optional[list[IdeaImageMetaInput]] = None
+
+
+class ProjectIdeaResponse(BaseModel):
+    project_id: int
+    overall_idea: str = ""
+    updated_by: str = "Client"
+    updated_at: Optional[datetime] = None
+    notes: list[IdeaNoteResponse] = Field(default_factory=list)
+    links: list[IdeaLinkResponse] = Field(default_factory=list)
+    images: list[IdeaImageResponse] = Field(default_factory=list)
+
+
+class ClientBatchRequestItem(BaseModel):
+    template_item_id: Optional[int] = None
+    title: str = Field(..., min_length=1, max_length=160)
+    priority: Optional[PriorityType] = None
+    description: Optional[str] = Field(None, max_length=2000)
+
+
+class ClientBatchRequestCreate(BaseModel):
+    items: list[ClientBatchRequestItem] = Field(..., min_length=1, max_length=200)
+
+
+class ClientBatchRequestResponse(BaseModel):
+    created: list[ClientRequestResponse] = Field(default_factory=list)
+    skipped_titles: list[str] = Field(default_factory=list)
+    total_estimated_cost: float = 0.0
+
+
 class ClientTemplateItemResponse(BaseModel):
+    template_item_id: Optional[int] = None
     title: str
     description: Optional[str] = None
     default_price: Optional[float] = None
@@ -670,4 +773,5 @@ class ClientWorkspaceResponse(BaseModel):
     feedback_items: list[ClientFeedbackResponse]
     template_name: Optional[str] = None
     default_features_catalog: list[ClientTemplateGroupResponse] = Field(default_factory=list)
+    client_idea: Optional[ProjectIdeaResponse] = None
 

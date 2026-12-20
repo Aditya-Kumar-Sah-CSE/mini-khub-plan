@@ -12,3 +12,4 @@ build/
 # IDE/System
 .vscode/
 .DS_Store
+backend/uploads/

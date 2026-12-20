@@ -56,6 +56,10 @@ class Project(Base):
     feedback_items = relationship("ClientFeedback", back_populates="project", cascade="all, delete-orphan")
     share_tokens = relationship("ProjectShareToken", back_populates="project", cascade="all, delete-orphan")
     activity_logs = relationship("ActivityLog", back_populates="project", cascade="all, delete-orphan")
+    idea = relationship("ProjectIdea", back_populates="project", uselist=False, cascade="all, delete-orphan")
+    idea_notes = relationship("ProjectIdeaNote", back_populates="project", cascade="all, delete-orphan")
+    idea_links = relationship("ProjectIdeaLink", back_populates="project", cascade="all, delete-orphan")
+    idea_images = relationship("ProjectIdeaImage", back_populates="project", cascade="all, delete-orphan")
 
     __table_args__ = (Index("idx_projects_created_at", created_at),)
 

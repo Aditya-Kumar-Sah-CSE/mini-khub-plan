@@ -1,16 +1,31 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from decimal import Decimal
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.api.routes.templates import resolve_project_template
 from app.core.security import enforce_public_rate_limit
+from app.core.storage import (
+    delete_stored_idea_image,
+    resolve_local_idea_image,
+    store_idea_image,
+)
 from app.db.session import get_db
 from app.models.client_portal import ClientFeedback, ClientRequest, ProjectShareToken
 from app.models.feature import ProjectFeature
+from app.models.idea import (
+    ProjectIdea,
+    ProjectIdeaImage,
+    ProjectIdeaLink,
+    ProjectIdeaNote,
+)
 from app.models.milestone import Milestone
 from app.models.payment import Invoice, Payment
 from app.models.task import Task
 from app.schemas.buildflow import (
+    ClientBatchRequestCreate,
+    ClientBatchRequestResponse,
     ClientFeatureItemResponse,
     ClientFeedbackCreate,
     ClientFeedbackResponse,
@@ -20,7 +35,10 @@ from app.schemas.buildflow import (
     ClientTemplateGroupResponse,
     ClientTemplateItemResponse,
     ClientWorkspaceResponse,
+    IdeaImageResponse,
     InvoiceResponse,
+    ProjectIdeaResponse,
+    ProjectIdeaUpdateRequest,
     ShareTokenCreate,
     ShareTokenCreatedResponse,
     ShareTokenSummaryResponse,
@@ -36,6 +54,7 @@ from app.services.buildflow import (
     serialize_invoice,
     serialize_milestone,
     serialize_payment,
+    serialize_project_idea,
     serialize_share_token,
     utcnow_naive,
 )
@@ -194,6 +213,7 @@ def get_client_workspace(token: str, db: Session = Depends(get_db)):
                     is_core=bool(g.is_core),
                     items=[
                         ClientTemplateItemResponse(
+                            template_item_id=it.id,
                             title=it.title,
                             description=it.description,
                             default_price=(
@@ -260,6 +280,7 @@ def get_client_workspace(token: str, db: Session = Depends(get_db)):
         feedback_items=[ClientFeedbackResponse.model_validate(fb) for fb in feedback_items],
         template_name=tpl.category if tpl is not None else None,
         default_features_catalog=catalog_groups,
+        client_idea=serialize_project_idea(db, project.id),
     )
 
 
@@ -368,4 +389,386 @@ def get_client_scoped_invoice(
     if inv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found")
     return serialize_invoice(inv)
+
+
+@router.get(
+    "/client/{token}/idea",
+    response_model=ProjectIdeaResponse,
+    dependencies=[Depends(enforce_public_rate_limit)],
+)
+def get_client_idea(token: str, db: Session = Depends(get_db)):
+    token_row = resolve_valid_share_token(db, token)
+    return serialize_project_idea(db, token_row.project.id)
+
+
+@router.put(
+    "/client/{token}/idea",
+    response_model=ProjectIdeaResponse,
+    dependencies=[Depends(enforce_public_rate_limit)],
+)
+def save_client_idea(
+    token: str, payload: ProjectIdeaUpdateRequest, db: Session = Depends(get_db)
+):
+    token_row = resolve_valid_share_token(db, token)
+    project = token_row.project
+    actor_name = project.client.name if project.client else "Client"
+
+    idea = db.query(ProjectIdea).filter(ProjectIdea.project_id == project.id).first()
+    if idea is None:
+        idea = ProjectIdea(
+            project_id=project.id,
+            overall_idea=payload.overall_idea.strip(),
+            updated_by=actor_name,
+            created_at=utcnow_naive(),
+            updated_at=utcnow_naive(),
+        )
+        db.add(idea)
+    else:
+        idea.overall_idea = payload.overall_idea.strip()
+        idea.updated_by = actor_name
+        idea.updated_at = utcnow_naive()
+
+    # Upsert notes (never delete overall project idea)
+    existing_notes = {
+        n.id: n
+        for n in db.query(ProjectIdeaNote).filter(ProjectIdeaNote.project_id == project.id).all()
+    }
+    kept_note_ids: set[int] = set()
+    for note_in in payload.notes:
+        if note_in.id and note_in.id in existing_notes:
+            row = existing_notes[note_in.id]
+            row.title = note_in.title.strip()
+            row.description = note_in.description.strip()
+            row.updated_at = utcnow_naive()
+            kept_note_ids.add(row.id)
+        else:
+            row = ProjectIdeaNote(
+                project_id=project.id,
+                title=note_in.title.strip(),
+                description=note_in.description.strip(),
+                created_at=utcnow_naive(),
+                updated_at=utcnow_naive(),
+            )
+            db.add(row)
+    for old_id, old_row in existing_notes.items():
+        if old_id not in kept_note_ids:
+            db.delete(old_row)
+
+    # Sync reference links (URL validated by Pydantic http/https check)
+    existing_links = {
+        l.id: l
+        for l in db.query(ProjectIdeaLink).filter(ProjectIdeaLink.project_id == project.id).all()
+    }
+    kept_link_ids: set[int] = set()
+    for link_in in payload.links:
+        if link_in.id and link_in.id in existing_links:
+            row = existing_links[link_in.id]
+            row.title = link_in.title.strip()
+            row.url = link_in.url.strip()
+            row.description = link_in.description.strip() if link_in.description else None
+            row.updated_at = utcnow_naive()
+            kept_link_ids.add(row.id)
+        else:
+            row = ProjectIdeaLink(
+                project_id=project.id,
+                title=link_in.title.strip(),
+                url=link_in.url.strip(),
+                description=link_in.description.strip() if link_in.description else None,
+                created_at=utcnow_naive(),
+                updated_at=utcnow_naive(),
+            )
+            db.add(row)
+    for old_id, old_row in existing_links.items():
+        if old_id not in kept_link_ids:
+            db.delete(old_row)
+
+    # Update screenshot title/description/order metadata (never binary blobs)
+    if payload.images is not None:
+        existing_imgs = {
+            img.id: img
+            for img in db.query(ProjectIdeaImage)
+            .filter(ProjectIdeaImage.project_id == project.id)
+            .all()
+        }
+        for idx, meta in enumerate(payload.images):
+            row = existing_imgs.get(meta.id)
+            if row is not None:
+                row.title = meta.title.strip() or "Design Reference"
+                row.description = meta.description.strip() if meta.description else None
+                row.sort_order = meta.sort_order if meta.sort_order else idx
+                row.updated_at = utcnow_naive()
+
+    log_activity(
+        db,
+        project_id=project.id,
+        event_type="idea",
+        title="Client updated project idea & references",
+        description=f"{len(payload.notes)} note(s) · {len(payload.links)} link(s)",
+        actor=actor_name,
+        entity_type="project_idea",
+        entity_id=project.id,
+    )
+    db.commit()
+    return serialize_project_idea(db, project.id)
+
+
+@router.post(
+    "/client/{token}/idea/images",
+    response_model=list[IdeaImageResponse],
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_public_rate_limit)],
+)
+async def upload_client_idea_images(
+    token: str,
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+):
+    token_row = resolve_valid_share_token(db, token)
+    project = token_row.project
+    if not files:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No files provided.")
+    if len(files) > 10:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Upload at most 10 design screenshots at a time.",
+        )
+
+    existing_count = (
+        db.query(ProjectIdeaImage.id)
+        .filter(ProjectIdeaImage.project_id == project.id)
+        .count()
+    )
+    created: list[ProjectIdeaImage] = []
+    for offset, upload in enumerate(files):
+        provider, storage_key, image_url, mime_type, file_size = await store_idea_image(
+            project.id, upload
+        )
+        stem = (upload.filename or "Design Reference").rsplit(".", 1)[0].strip() or "Design Reference"
+        row = ProjectIdeaImage(
+            project_id=project.id,
+            title=stem[:160],
+            storage_provider=provider,
+            storage_key=storage_key,
+            image_url=image_url,
+            mime_type=mime_type,
+            file_size=file_size,
+            sort_order=existing_count + offset,
+            created_at=utcnow_naive(),
+            updated_at=utcnow_naive(),
+        )
+        db.add(row)
+        db.flush()
+        created.append(row)
+
+    log_activity(
+        db,
+        project_id=project.id,
+        event_type="idea",
+        title=f"Client uploaded {len(created)} UI design screenshot(s)",
+        actor=project.client.name if project.client else "Client",
+        entity_type="project_idea",
+        entity_id=project.id,
+    )
+    db.commit()
+    for row in created:
+        db.refresh(row)
+    return [IdeaImageResponse.model_validate(r) for r in created]
+
+
+@router.post(
+    "/client/{token}/idea/images/{image_id}/replace",
+    response_model=IdeaImageResponse,
+    dependencies=[Depends(enforce_public_rate_limit)],
+)
+async def replace_client_idea_image(
+    token: str,
+    image_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    token_row = resolve_valid_share_token(db, token)
+    project = token_row.project
+    row = (
+        db.query(ProjectIdeaImage)
+        .filter(ProjectIdeaImage.id == image_id, ProjectIdeaImage.project_id == project.id)
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+
+    old_provider, old_key = row.storage_provider, row.storage_key
+    provider, storage_key, image_url, mime_type, file_size = await store_idea_image(
+        project.id, file
+    )
+    row.storage_provider = provider
+    row.storage_key = storage_key
+    row.image_url = image_url
+    row.mime_type = mime_type
+    row.file_size = file_size
+    row.updated_at = utcnow_naive()
+    db.commit()
+    db.refresh(row)
+    delete_stored_idea_image(old_provider, old_key)
+    return IdeaImageResponse.model_validate(row)
+
+
+@router.delete(
+    "/client/{token}/idea/images/{image_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(enforce_public_rate_limit)],
+)
+def delete_client_idea_image(token: str, image_id: int, db: Session = Depends(get_db)):
+    token_row = resolve_valid_share_token(db, token)
+    project = token_row.project
+    row = (
+        db.query(ProjectIdeaImage)
+        .filter(ProjectIdeaImage.id == image_id, ProjectIdeaImage.project_id == project.id)
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+
+    old_provider, old_key = row.storage_provider, row.storage_key
+    db.delete(row)
+    db.commit()
+    delete_stored_idea_image(old_provider, old_key)
+    return None
+
+
+@router.get("/uploads/ideas/{project_id}/{filename}")
+def serve_local_idea_image(project_id: int, filename: str):
+    file_path = resolve_local_idea_image(project_id, filename)
+    return FileResponse(
+        path=file_path,
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.post(
+    "/client/{token}/requests/batch",
+    response_model=ClientBatchRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_public_rate_limit)],
+)
+def submit_client_feature_requests_batch(
+    token: str, payload: ClientBatchRequestCreate, db: Session = Depends(get_db)
+):
+    token_row = resolve_valid_share_token(db, token)
+    project = token_row.project
+    if not project.allow_client_requests:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Client feature requests are disabled for this project.",
+        )
+
+    # Resolve authoritative catalog pricing from the project's template (never trust client-sent prices)
+    tpl = resolve_project_template(db, project)
+    catalog_by_id: dict[int, object] = {}
+    catalog_by_title: dict[str, object] = {}
+    if tpl is not None:
+        for grp in tpl.groups:
+            for it in grp.items:
+                catalog_by_id[it.id] = it
+                catalog_by_title[it.title.strip().lower()] = it
+
+    existing_approved_titles = {
+        row[0].strip().lower()
+        for row in db.query(ProjectFeature.title)
+        .filter(
+            ProjectFeature.project_id == project.id,
+            ProjectFeature.status.notin_(["requested", "rejected"]),
+        )
+        .all()
+    }
+    existing_pending_titles = {
+        row[0].strip().lower()
+        for row in db.query(ClientRequest.title)
+        .filter(
+            ClientRequest.project_id == project.id,
+            ClientRequest.status == "requested",
+        )
+        .all()
+    }
+
+    seen_in_batch: set[str] = set()
+    created: list[ClientRequest] = []
+    skipped_titles: list[str] = []
+    total_estimated = Decimal("0")
+
+    for req_in in payload.items:
+        # Lookup authoritative catalog entry when available
+        cat_item = None
+        if req_in.template_item_id is not None:
+            cat_item = catalog_by_id.get(req_in.template_item_id)
+            if cat_item is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid catalog feature ID: {req_in.template_item_id}",
+                )
+        else:
+            cat_item = catalog_by_title.get(req_in.title.strip().lower())
+
+        resolved_title = (cat_item.title if cat_item is not None else req_in.title).strip()
+        key = resolved_title.lower()
+
+        if key in seen_in_batch or key in existing_approved_titles or key in existing_pending_titles:
+            skipped_titles.append(resolved_title)
+            continue
+        seen_in_batch.add(key)
+
+        est_cost = Decimal(str(cat_item.default_price or 0)) if cat_item is not None else None
+        priority = (
+            cat_item.priority
+            if cat_item is not None
+            else (req_in.priority or "medium")
+        )
+        description = (
+            cat_item.description
+            if (cat_item is not None and not req_in.description)
+            else req_in.description
+        )
+
+        row = ClientRequest(
+            project_id=project.id,
+            title=resolved_title,
+            description=description,
+            priority=priority,
+            estimated_cost=est_cost,
+            status="requested",
+        )
+        db.add(row)
+        db.flush()
+        created.append(row)
+        if est_cost is not None:
+            total_estimated += est_cost
+
+    if not created:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="All selected features are already approved or pending approval.",
+        )
+
+    log_activity(
+        db,
+        project_id=project.id,
+        event_type="client_request",
+        title=f"Client requested {len(created)} feature(s)",
+        description=(
+            f"Estimated catalog total: {project.currency} {float(total_estimated):,.0f}"
+            if total_estimated > 0
+            else "Submitted via Client Portal"
+        ),
+        actor=project.client.name if project.client else "Client",
+        entity_type="client_request",
+        entity_id=created[0].id,
+    )
+    db.commit()
+    for row in created:
+        db.refresh(row)
+
+    return ClientBatchRequestResponse(
+        created=[serialize_client_request(r) for r in created],
+        skipped_titles=skipped_titles,
+        total_estimated_cost=float(total_estimated),
+    )
 

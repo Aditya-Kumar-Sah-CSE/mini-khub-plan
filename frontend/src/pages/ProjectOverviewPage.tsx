@@ -1,6 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Circle, History, Loader2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  ExternalLink,
+  History,
+  Lightbulb,
+  Link2,
+  Loader2,
+  Maximize2,
+  StickyNote,
+  X,
+} from 'lucide-react';
 import { ErrorBanner, LoadingSkeleton, ToastBanner } from '../components/common/FeedbackStates';
 import { FeatureFormModal } from '../components/features/FeatureFormModal';
 import { WorkspaceShell } from '../components/layout/WorkspaceShell';
@@ -8,8 +22,8 @@ import { EditProjectModal } from '../components/projects/EditProjectModal';
 import { ProjectSubNav } from '../components/projects/ProjectSubNav';
 import { ShareClientModal } from '../components/projects/ShareClientModal';
 import { TaskFormModal } from '../components/TaskFormModal';
-import { apiClient, type CreateTaskPayload } from '../services/apiClient';
-import type { ProjectDetail } from '../types/buildflow';
+import { apiClient, resolveAssetUrl, type CreateTaskPayload } from '../services/apiClient';
+import type { IdeaImage, ProjectDetail } from '../types/buildflow';
 import { extractErrorMessage, formatCurrency, formatShortDate } from '../utils/format';
 
 export const ProjectOverviewPage: React.FC = () => {
@@ -26,6 +40,7 @@ export const ProjectOverviewPage: React.FC = () => {
   const [addFeatureOpen, setAddFeatureOpen] = useState(false);
   const [addTaskOpen, setAddTaskOpen] = useState(false);
   const [pricingHistoryOpen, setPricingHistoryOpen] = useState(false);
+  const [previewIdeaImage, setPreviewIdeaImage] = useState<IdeaImage | null>(null);
 
   const loadDetail = useCallback(async () => {
     if (!numericProjectId) return;
@@ -492,6 +507,184 @@ export const ProjectOverviewPage: React.FC = () => {
               )}
             </article>
           </div>
+
+          {/* Client Idea & Design References */}
+          {detail.client_idea &&
+            (detail.client_idea.overall_idea ||
+              detail.client_idea.notes.length > 0 ||
+              detail.client_idea.links.length > 0 ||
+              detail.client_idea.images.length > 0) && (
+              <section
+                aria-label="Client Project Idea"
+                className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-xl shadow-sm flex flex-col gap-gutter-lg"
+              >
+                <header className="flex flex-wrap items-center justify-between gap-gutter-sm border-b border-outline-variant pb-gutter-md">
+                  <div className="flex items-center gap-gutter-sm">
+                    <Lightbulb className="w-4 h-4 text-secondary" aria-hidden="true" />
+                    <h2 className="font-title text-title-lg text-on-surface">
+                      Client Idea &amp; Design References
+                    </h2>
+                  </div>
+                  {detail.client_idea.updated_at && (
+                    <span className="font-label text-label-sm text-on-surface-variant tabular-nums">
+                      Updated {formatShortDate(detail.client_idea.updated_at)}
+                    </span>
+                  )}
+                </header>
+
+                {detail.client_idea.overall_idea && (
+                  <div>
+                    <h3 className="font-title text-title-sm text-on-surface mb-1">
+                      Overall Project Idea
+                    </h3>
+                    <p className="text-body-md text-on-surface-variant whitespace-pre-wrap bg-surface/60 border border-outline-variant rounded-lg p-gutter-md">
+                      {detail.client_idea.overall_idea}
+                    </p>
+                  </div>
+                )}
+
+                {detail.client_idea.notes.length > 0 && (
+                  <div className="flex flex-col gap-gutter-sm">
+                    <h3 className="font-title text-title-sm text-on-surface flex items-center gap-1.5">
+                      <StickyNote className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
+                      Additional Notes ({detail.client_idea.notes.length})
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-sm">
+                      {detail.client_idea.notes.map((n) => (
+                        <div
+                          key={n.id}
+                          className="p-gutter-md rounded border border-outline-variant bg-surface/60"
+                        >
+                          <p className="font-title text-title-sm text-on-surface">{n.title}</p>
+                          {n.description && (
+                            <p className="text-body-sm text-on-surface-variant mt-0.5 whitespace-pre-wrap">
+                              {n.description}
+                            </p>
+                          )}
+                          <span className="text-label-sm text-on-surface-variant tabular-nums block mt-1">
+                            {formatShortDate(n.created_at)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {detail.client_idea.links.length > 0 && (
+                  <div className="flex flex-col gap-gutter-sm">
+                    <h3 className="font-title text-title-sm text-on-surface flex items-center gap-1.5">
+                      <Link2 className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
+                      Reference Links ({detail.client_idea.links.length})
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-sm">
+                      {detail.client_idea.links.map((l) => (
+                        <a
+                          key={l.id}
+                          href={l.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-gutter-md rounded border border-outline-variant bg-surface/60 hover:border-secondary transition-colors block"
+                        >
+                          <span className="inline-flex items-center gap-1.5 font-title text-title-sm text-secondary">
+                            {l.title}
+                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                          </span>
+                          <span className="block font-mono text-mono-sm text-on-surface-variant truncate mt-0.5">
+                            {l.url}
+                          </span>
+                          {l.description && (
+                            <span className="block text-body-sm text-on-surface-variant mt-0.5">
+                              {l.description}
+                            </span>
+                          )}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {detail.client_idea.images.length > 0 && (
+                  <div className="flex flex-col gap-gutter-sm">
+                    <h3 className="font-title text-title-sm text-on-surface">
+                      UI Design Screenshots ({detail.client_idea.images.length})
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-gutter-md">
+                      {detail.client_idea.images.map((img) => (
+                        <figure
+                          key={img.id}
+                          className="border border-outline-variant rounded-lg overflow-hidden bg-surface-container-lowest"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setPreviewIdeaImage(img)}
+                            className="relative block w-full aspect-video bg-surface-container-low overflow-hidden group"
+                          >
+                            <img
+                              src={resolveAssetUrl(img.image_url)}
+                              alt={img.title}
+                              loading="lazy"
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute inset-0 bg-primary/0 group-hover:bg-primary/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                              <span className="px-gutter-sm py-1 rounded bg-surface-container-lowest text-on-surface font-label text-label-sm inline-flex items-center gap-1">
+                                <Maximize2 className="w-3 h-3" aria-hidden="true" />
+                                View
+                              </span>
+                            </span>
+                          </button>
+                          <figcaption className="p-gutter-sm">
+                            <p className="font-title text-title-sm text-on-surface truncate">
+                              {img.title}
+                            </p>
+                            {img.description && (
+                              <p className="text-body-sm text-on-surface-variant mt-0.5">
+                                {img.description}
+                              </p>
+                            )}
+                          </figcaption>
+                        </figure>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+          {previewIdeaImage && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={previewIdeaImage.title}
+              onClick={() => setPreviewIdeaImage(null)}
+              className="fixed inset-0 z-50 bg-primary/80 flex items-center justify-center p-gutter-lg"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="max-w-5xl max-h-[90vh] bg-surface-container-lowest rounded-xl overflow-hidden shadow-lg flex flex-col"
+              >
+                <div className="px-gutter-lg py-gutter-sm border-b border-outline-variant flex items-center justify-between gap-gutter-md">
+                  <p className="font-title text-title-sm text-on-surface">
+                    {previewIdeaImage.title}
+                  </p>
+                  <button
+                    type="button"
+                    aria-label="Close preview"
+                    onClick={() => setPreviewIdeaImage(null)}
+                    className="p-1.5 rounded border border-outline-variant"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="overflow-auto bg-surface p-gutter-md flex items-center justify-center">
+                  <img
+                    src={resolveAssetUrl(previewIdeaImage.image_url)}
+                    alt={previewIdeaImage.title}
+                    className="max-h-[75vh] max-w-full object-contain rounded"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
 
           <ShareClientModal
             isOpen={shareOpen}

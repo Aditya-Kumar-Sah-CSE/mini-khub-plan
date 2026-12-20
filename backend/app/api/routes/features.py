@@ -368,7 +368,10 @@ def approve_client_request(
     req.developer_notes = payload.developer_notes
 
     old_total = Decimal(str(project.total_budget or 0))
-    project.total_budget = old_total + Decimal(str(payload.price))
+    approved_price = Decimal(str(payload.price))
+    project.default_budget = Decimal(str(project.default_budget or 0)) + approved_price
+    project.negotiated_budget = Decimal(str(project.negotiated_budget or 0)) + approved_price
+    project.total_budget = old_total + approved_price
     log_pricing_change(
         db,
         project_id=project.id,

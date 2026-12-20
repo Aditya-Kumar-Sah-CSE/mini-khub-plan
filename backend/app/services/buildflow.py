@@ -13,6 +13,12 @@ from app.models.activity import ActivityLog, DeveloperSettings
 from app.models.client import Client
 from app.models.client_portal import ClientFeedback, ClientRequest, ProjectShareToken
 from app.models.feature import FeatureCategory, ProjectFeature
+from app.models.idea import (
+    ProjectIdea,
+    ProjectIdeaImage,
+    ProjectIdeaLink,
+    ProjectIdeaNote,
+)
 from app.models.milestone import Milestone
 from app.models.payment import Invoice, Payment
 from app.models.project import Project
@@ -24,11 +30,15 @@ from app.schemas.buildflow import (
     ClientRequestResponse,
     ClientResponse,
     FeatureResponse,
+    IdeaImageResponse,
+    IdeaLinkResponse,
+    IdeaNoteResponse,
     InvoiceResponse,
     MilestoneResponse,
     PaymentResponse,
     PricingChangeLogResponse,
     ProjectDetailResponse,
+    ProjectIdeaResponse,
     ProjectMetrics,
     ProjectSummaryResponse,
     SettingsResponse,
@@ -613,6 +623,37 @@ def serialize_project_summary(db: Session, project: Project) -> ProjectSummaryRe
     return items[0]
 
 
+def serialize_project_idea(db: Session, project_id: int) -> ProjectIdeaResponse:
+    idea = db.query(ProjectIdea).filter(ProjectIdea.project_id == project_id).first()
+    notes = (
+        db.query(ProjectIdeaNote)
+        .filter(ProjectIdeaNote.project_id == project_id)
+        .order_by(ProjectIdeaNote.created_at, ProjectIdeaNote.id)
+        .all()
+    )
+    links = (
+        db.query(ProjectIdeaLink)
+        .filter(ProjectIdeaLink.project_id == project_id)
+        .order_by(ProjectIdeaLink.created_at, ProjectIdeaLink.id)
+        .all()
+    )
+    images = (
+        db.query(ProjectIdeaImage)
+        .filter(ProjectIdeaImage.project_id == project_id)
+        .order_by(ProjectIdeaImage.sort_order, ProjectIdeaImage.id)
+        .all()
+    )
+    return ProjectIdeaResponse(
+        project_id=project_id,
+        overall_idea=idea.overall_idea if idea else "",
+        updated_by=idea.updated_by if idea else "Client",
+        updated_at=idea.updated_at if idea else None,
+        notes=[IdeaNoteResponse.model_validate(n) for n in notes],
+        links=[IdeaLinkResponse.model_validate(l) for l in links],
+        images=[IdeaImageResponse.model_validate(img) for img in images],
+    )
+
+
 def serialize_project_detail(
     db: Session,
     project: Project,
@@ -808,6 +849,7 @@ def serialize_project_detail(
         share_links=[serialize_share_token(t) for t in share_links],
         activity_logs=[serialize_activity(a) for a in activities],
         pricing_history=[PricingChangeLogResponse.model_validate(p) for p in pricing_logs],
+        client_idea=serialize_project_idea(db, project.id),
         newly_generated_token=newly_generated_token,
     )
 

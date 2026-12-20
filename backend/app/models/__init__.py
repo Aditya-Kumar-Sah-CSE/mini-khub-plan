@@ -3,6 +3,12 @@ from app.models.activity import ActivityLog, DeveloperSettings
 from app.models.client import Client
 from app.models.client_portal import ClientFeedback, ClientRequest, ProjectShareToken
 from app.models.feature import FeatureCategory, ProjectFeature
+from app.models.idea import (
+    ProjectIdea,
+    ProjectIdeaImage,
+    ProjectIdeaLink,
+    ProjectIdeaNote,
+)
 from app.models.milestone import Milestone
 from app.models.payment import Invoice, Payment
 from app.models.project import Project
@@ -35,5 +41,9 @@ __all__ = [
     "FeatureTemplateGroup",
     "FeatureTemplateItem",
     "PricingChangeLog",
+    "ProjectIdea",
+    "ProjectIdeaNote",
+    "ProjectIdeaLink",
+    "ProjectIdeaImage",
 ]
 
