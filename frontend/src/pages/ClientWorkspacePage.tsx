@@ -14,10 +14,13 @@ import { ClientFeaturesSection } from '../components/client/ClientFeaturesSectio
 import { ClientIdeaSection } from '../components/client/ClientIdeaSection';
 import { ClientInstallAppButton } from '../components/client/ClientInstallAppButton';
 import { ErrorBanner, LoadingSkeleton, ToastBanner } from '../components/common/FeedbackStates';
+import { FeatureListPagination } from '../components/common/FeatureListPagination';
 import { StatusBadge } from '../components/common/StatusBadge';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { apiClient } from '../services/apiClient';
 import type { ClientWorkspaceData } from '../types/buildflow';
 import { extractErrorMessage, formatCurrency, formatPercent, formatShortDate } from '../utils/format';
+import { sliceVisibleItems } from '../utils/pagination';
 
 type PortalTab = 'idea' | 'features';
 
@@ -32,6 +35,10 @@ export const ClientWorkspacePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const isMobile = useIsMobile();
+  const [featuresPage, setFeaturesPage] = useState(1);
+  const [featuresPageSize, setFeaturesPageSize] = useState<number | 'all'>(10);
+  const [mobileShowAllApproved, setMobileShowAllApproved] = useState(false);
 
   // Prevent search engines from indexing private client workspace URLs
   useEffect(() => {
@@ -136,6 +143,13 @@ export const ClientWorkspacePage: React.FC = () => {
     const savings = getFeatureSavings(f);
     return acc + (savings ? savings.diff : 0);
   }, 0);
+  const visibleApprovedFeatures = sliceVisibleItems(data?.features ?? [], {
+    isMobile,
+    page: featuresPage,
+    pageSize: featuresPageSize,
+    mobileExpanded: mobileShowAllApproved,
+    mobileLimit: 5,
+  });
 
   const clientInitials = (data?.client_name || 'CL')
     .split(' ')
@@ -261,8 +275,9 @@ export const ClientWorkspacePage: React.FC = () => {
                   No approved features yet.
                 </div>
               ) : (
+                <>
                 <ul className="divide-y divide-outline-variant">
-                  {data.features.map((feat) => {
+                  {visibleApprovedFeatures.map((feat) => {
                     const savings = getFeatureSavings(feat);
                     return (
                       <li
@@ -316,6 +331,26 @@ export const ClientWorkspacePage: React.FC = () => {
                     );
                   })}
                 </ul>
+                <div className="px-gutter-lg sm:px-gutter-xl pb-gutter-md">
+                  <FeatureListPagination
+                    totalItems={data.features.length}
+                    isMobile={isMobile}
+                    page={featuresPage}
+                    pageSize={featuresPageSize}
+                    mobileExpanded={mobileShowAllApproved}
+                    mobileLimit={5}
+                    onPageChange={(nextPage) => setFeaturesPage(nextPage)}
+                    onPageSizeChange={(nextSize) => {
+                      setFeaturesPageSize(nextSize);
+                      setFeaturesPage(1);
+                    }}
+                    onToggleMobileExpanded={() =>
+                      setMobileShowAllApproved((prev) => !prev)
+                    }
+                    itemLabel="features"
+                  />
+                </div>
+                </>
               )}
             </section>
 

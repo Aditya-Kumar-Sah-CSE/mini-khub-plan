@@ -2,9 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom';
 import { Inbox, LayoutGrid, Pencil, Table2, Trash2 } from 'lucide-react';
 import { EmptyState, ErrorBanner, LoadingSkeleton, ToastBanner } from '../components/common/FeedbackStates';
+import { FeatureListPagination } from '../components/common/FeatureListPagination';
 import { Modal } from '../components/common/Modal';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { FeatureFormModal } from '../components/features/FeatureFormModal';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { sliceVisibleItems } from '../utils/pagination';
 import { WorkspaceShell } from '../components/layout/WorkspaceShell';
 import { EditProjectModal } from '../components/projects/EditProjectModal';
 import { ProjectSubNav } from '../components/projects/ProjectSubNav';
@@ -56,6 +59,10 @@ export const FeaturesPage: React.FC = () => {
   const [featureDiscountInput, setFeatureDiscountInput] = useState('');
   const [bulkFeatureSubmitting, setBulkFeatureSubmitting] = useState(false);
   const selectAllFeaturesRef = useRef<HTMLInputElement | null>(null);
+  const isMobile = useIsMobile();
+  const [featurePage, setFeaturePage] = useState(1);
+  const [featurePageSize, setFeaturePageSize] = useState<number | 'all'>(10);
+  const [mobileShowAllFeatures, setMobileShowAllFeatures] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [editProjectOpen, setEditProjectOpen] = useState(false);
 
@@ -365,11 +372,26 @@ export const FeaturesPage: React.FC = () => {
 
   const completedCount = features.filter((f) => f.status === 'completed').length;
   const pct = features.length > 0 ? Math.round((completedCount / features.length) * 100) : 0;
+  const visibleFeatures = useMemo(
+    () =>
+      sliceVisibleItems(features, {
+        isMobile,
+        page: featurePage,
+        pageSize: featurePageSize,
+        mobileExpanded: mobileShowAllFeatures,
+        mobileLimit: 5,
+      }),
+    [features, isMobile, featurePage, featurePageSize, mobileShowAllFeatures]
+  );
 
   return (
     <WorkspaceShell
       searchQuery={search}
-      onSearchChange={setSearch}
+      onSearchChange={(next) => {
+        setSearch(next);
+        setFeaturePage(1);
+        setMobileShowAllFeatures(false);
+      }}
       searchPlaceholder="Search features..."
       primaryActionLabel="Add Feature"
       onPrimaryAction={() => {
@@ -407,7 +429,11 @@ export const FeaturesPage: React.FC = () => {
               <select
                 aria-label="Filter by project"
                 value={selectedProjectFilter}
-                onChange={(e) => setSelectedProjectFilter(e.target.value)}
+                onChange={(e) => {
+                  setSelectedProjectFilter(e.target.value);
+                  setFeaturePage(1);
+                  setMobileShowAllFeatures(false);
+                }}
                 className="px-gutter-md py-1.5 rounded border border-outline-variant bg-surface-container-lowest font-label text-label-md text-on-surface"
               >
                 <option value="all">All Projects</option>
@@ -468,7 +494,11 @@ export const FeaturesPage: React.FC = () => {
               <button
                 key={cat.slug}
                 type="button"
-                onClick={() => setCategoryFilter(cat.slug)}
+                onClick={() => {
+                  setCategoryFilter(cat.slug);
+                  setFeaturePage(1);
+                  setMobileShowAllFeatures(false);
+                }}
                 className={`px-gutter-md py-1.5 rounded font-label text-label-md transition-colors duration-state-change ${
                   categoryFilter === cat.slug
                     ? 'bg-primary text-on-primary'
@@ -800,7 +830,7 @@ export const FeaturesPage: React.FC = () => {
 
               {viewMode === 'cards' ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-lg items-stretch">
-                  {features.map((feat) => {
+                  {visibleFeatures.map((feat) => {
                     const isSelected = selectedFeatureIds.has(feat.id);
                     return (
                     <article
@@ -945,7 +975,7 @@ export const FeaturesPage: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-outline-variant">
-                      {features.map((feat) => {
+                      {visibleFeatures.map((feat) => {
                         const isSelected = selectedFeatureIds.has(feat.id);
                         return (
                         <tr
@@ -1052,6 +1082,22 @@ export const FeaturesPage: React.FC = () => {
                   </table>
                 </div>
               )}
+
+              <FeatureListPagination
+                totalItems={features.length}
+                isMobile={isMobile}
+                page={featurePage}
+                pageSize={featurePageSize}
+                mobileExpanded={mobileShowAllFeatures}
+                mobileLimit={5}
+                onPageChange={(nextPage) => setFeaturePage(nextPage)}
+                onPageSizeChange={(nextSize) => {
+                  setFeaturePageSize(nextSize);
+                  setFeaturePage(1);
+                }}
+                onToggleMobileExpanded={() => setMobileShowAllFeatures((prev) => !prev)}
+                itemLabel="features"
+              />
             </section>
           )}
         </>

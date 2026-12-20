@@ -509,6 +509,126 @@ describe('BuildFlow Component & API Integration Tests', () => {
     );
   });
 
+  it('FeaturesPage paginates features on desktop (10 per page) and switches pages', async () => {
+    const user = userEvent.setup();
+    const manyFeatures: ProjectFeature[] = Array.from({ length: 12 }, (_, idx) => ({
+      ...sampleFeature,
+      id: 100 + idx,
+      title: `Feature Item ${idx + 1}`,
+    }));
+    vi.spyOn(apiClient, 'getProjects').mockResolvedValue({ items: [sampleProject], total: 1 });
+    vi.spyOn(apiClient, 'getFeatures').mockResolvedValue(manyFeatures);
+    vi.spyOn(apiClient, 'getClientRequests').mockResolvedValue([]);
+
+    render(
+      <MemoryRouter>
+        <FeaturesPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Feature Item 1')).toBeInTheDocument();
+    expect(screen.getByText('Feature Item 10')).toBeInTheDocument();
+    expect(screen.queryByText('Feature Item 11')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Next page/i }));
+    expect(screen.getByText('Feature Item 11')).toBeInTheDocument();
+    expect(screen.getByText('Feature Item 12')).toBeInTheDocument();
+    expect(screen.queryByText('Feature Item 1')).not.toBeInTheDocument();
+  });
+
+  it('ClientWorkspacePage shows only 5 features on mobile with See all toggle', async () => {
+    const user = userEvent.setup();
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('639px'),
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      const wsMobile: ClientWorkspaceData = {
+        project_id: 1,
+        project_name: 'Mobile Portal',
+        category: 'E-Commerce Platform',
+        description: 'Storefront',
+        status: 'active',
+        currency: 'INR',
+        start_date: null,
+        expected_delivery_date: null,
+        client_name: 'Sumit',
+        client_company: null,
+        developer_name: 'Arjun Kapoor',
+        developer_role: 'Full-Stack Dev',
+        studio_name: 'BuildFlow Studio',
+        tech_stack: sampleProject.tech_stack,
+        progress_percent: 0,
+        features_completed: 0,
+        features_total: 7,
+        allow_client_requests: true,
+        allow_client_task_visibility: true,
+        enable_payment_tracking: true,
+        include_itemized_in_client_view: true,
+        total_budget: 7000,
+        amount_received: 0,
+        pending_amount: 7000,
+        features: Array.from({ length: 7 }, (_, idx) => ({
+          id: 200 + idx,
+          title: `Approved Item ${idx + 1}`,
+          description: null,
+          category_name: 'Basic',
+          status: 'not_started',
+          priority: 'medium',
+          price: 1000,
+          default_price: 1000,
+          custom_price: null,
+          quantity: 1,
+          target_date: null,
+        })),
+        visible_tasks: [],
+        milestones: [],
+        payments: [],
+        invoices: [],
+        client_requests: [],
+        feedback_items: [],
+      };
+      vi.spyOn(apiClient, 'getClientWorkspace').mockResolvedValue(wsMobile);
+
+      render(
+        <MemoryRouter initialEntries={['/client/project/bf_mobile_test']}>
+          <Routes>
+            <Route path="/client/project/:token" element={<ClientWorkspacePage />} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      expect(await screen.findByText('Approved Item 1')).toBeInTheDocument();
+      expect(screen.getByText('Approved Item 5')).toBeInTheDocument();
+      expect(screen.queryByText('Approved Item 6')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'See all (7 features)' }));
+      expect(screen.getByText('Approved Item 6')).toBeInTheDocument();
+      expect(screen.getByText('Approved Item 7')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Show less (first 5)' }));
+      expect(screen.queryByText('Approved Item 6')).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
   it('FeaturesPage supports Select All and batch approval with percentage discount', async () => {
     const user = userEvent.setup();
     vi.spyOn(apiClient, 'getProjects').mockResolvedValue({ items: [sampleProject], total: 1 });
