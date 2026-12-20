@@ -1,5 +1,8 @@
 import React from 'react';
 import type { Task } from '../types/task';
+import { formatShortDate } from '../utils/format';
+import { Modal } from './common/Modal';
+import { StatusBadge } from './common/StatusBadge';
 
 interface TaskDetailModalProps {
   task: Task | null;
@@ -7,88 +10,73 @@ interface TaskDetailModalProps {
   onEdit: (task: Task) => void;
 }
 
-export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({ task, onClose, onEdit }) => {
-  if (!task) return null;
-
-  return (
-    <div style={overlayStyle}>
-      <div style={modalStyle}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-          <span style={{ fontSize: '0.8rem', color: '#6b7280' }}>Task #{task.id}</span>
-          <span style={{ fontSize: '0.8rem', fontWeight: 600, textTransform: 'uppercase', color: '#2563eb' }}>
-            {task.status.replace('_', ' ')} • {task.priority}
-          </span>
+export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({ task, onClose, onEdit }) => (
+  <Modal
+    isOpen={Boolean(task)}
+    title={task?.title ?? 'Task Details'}
+    subtitle={task ? `Task #${task.id}${task.project_name ? ` · ${task.project_name}` : ''}` : undefined}
+    onClose={onClose}
+    headerBadge={
+      task ? (
+        <div className="flex items-center gap-gutter-xs">
+          <StatusBadge value={task.status} />
+          <StatusBadge value={task.priority} />
         </div>
-
-        <h2 style={{ marginTop: 0, marginBottom: '12px', fontSize: '1.35rem', color: '#111827', wordBreak: 'break-word' }}>
-          {task.title}
-        </h2>
-
-        <div style={{ marginBottom: '16px' }}>
-          <strong style={{ fontSize: '0.85rem', color: '#374151' }}>Description:</strong>
-          <p style={{ margin: '4px 0 0', fontSize: '0.95rem', color: '#4b5563', whiteSpace: 'pre-wrap' }}>
+      ) : undefined
+    }
+  >
+    {task && (
+      <div className="p-gutter-xl flex flex-col gap-gutter-lg">
+        <div>
+          <p className="font-label text-label-sm text-on-surface-variant mb-1">Description</p>
+          <p className="text-body-md text-on-surface whitespace-pre-wrap">
             {task.description || 'No description provided.'}
           </p>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', fontSize: '0.85rem', color: '#4b5563', backgroundColor: '#f9fafb', padding: '12px', borderRadius: '6px', marginBottom: '16px' }}>
-          <div><strong>Due Date:</strong> {task.due_date || 'None'}</div>
-          <div><strong>Priority:</strong> {task.priority}</div>
-          <div><strong>Created:</strong> {new Date(task.created_at).toLocaleString()}</div>
-          <div><strong>Updated:</strong> {new Date(task.updated_at).toLocaleString()}</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md bg-surface-container-low/60 border border-outline-variant rounded-lg p-gutter-md text-body-sm">
+          <div>
+            <span className="text-on-surface-variant">Linked Feature:</span>{' '}
+            <strong className="text-on-surface">{task.feature_title || 'None'}</strong>
+          </div>
+          <div>
+            <span className="text-on-surface-variant">Due Date:</span>{' '}
+            <strong className="text-on-surface tabular-nums">
+              {task.due_date ? formatShortDate(task.due_date) : 'None'}
+            </strong>
+          </div>
+          <div>
+            <span className="text-on-surface-variant">Assignee:</span>{' '}
+            <strong className="text-on-surface">{task.assignee_name || 'Unassigned'}</strong>
+          </div>
+          <div>
+            <span className="text-on-surface-variant">Client Visibility:</span>{' '}
+            <strong className="text-on-surface">
+              {task.is_client_visible ? 'Client Visible' : 'Internal Only'}
+            </strong>
+          </div>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-          <button onClick={onClose} style={backBtnStyle}>Back</button>
+        <div className="flex justify-end gap-gutter-sm pt-gutter-sm border-t border-outline-variant">
           <button
+            type="button"
+            onClick={onClose}
+            className="px-gutter-lg py-gutter-sm rounded border border-outline-variant bg-surface-container-lowest font-label text-label-md"
+          >
+            Back
+          </button>
+          <button
+            type="button"
             onClick={() => {
               onClose();
               onEdit(task);
             }}
-            style={editBtnStyle}
+            className="px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container"
           >
-            Edit
+            Edit Task
           </button>
         </div>
       </div>
-    </div>
-  );
-};
-
-const overlayStyle: React.CSSProperties = {
-  position: 'fixed',
-  inset: 0,
-  backgroundColor: 'rgba(0,0,0,0.4)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: '16px',
-  zIndex: 50,
-};
-
-const modalStyle: React.CSSProperties = {
-  backgroundColor: '#ffffff',
-  borderRadius: '10px',
-  padding: '24px',
-  width: '100%',
-  maxWidth: '500px',
-  boxShadow: '0 10px 25px rgba(0,0,0,0.1)',
-};
-
-const backBtnStyle: React.CSSProperties = {
-  padding: '8px 14px',
-  borderRadius: '6px',
-  border: '1px solid #d1d5db',
-  backgroundColor: '#ffffff',
-  cursor: 'pointer',
-};
-
-const editBtnStyle: React.CSSProperties = {
-  padding: '8px 16px',
-  borderRadius: '6px',
-  border: 'none',
-  backgroundColor: '#2563eb',
-  color: '#ffffff',
-  fontWeight: 500,
-  cursor: 'pointer',
-};
+    )}
+  </Modal>
+);

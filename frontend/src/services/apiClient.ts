@@ -1,0 +1,503 @@
+import type {
+  ActivityLogItem,
+  ClientRequestItem,
+  ClientWorkspaceData,
+  DashboardData,
+  DeveloperSettings,
+  FeatureCategory,
+  FeatureTemplateDetail,
+  FeatureTemplateSummary,
+  InvoiceRecord,
+  Milestone,
+  PaymentRecord,
+  PaymentsListResponse,
+  PricingChangeLogItem,
+  PricingMode,
+  PriorityLevel,
+  ProjectDetail,
+  ProjectFeature,
+  ProjectSummary,
+  ShareTokenCreated,
+  ShareTokenSummary,
+} from '../types/buildflow';
+import type { Task, TaskListResponse, TaskPriority, TaskStatus } from '../types/task';
+
+export const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers,
+  });
+
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try {
+      const data = await response.json();
+      if (data?.detail) {
+        message = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+      }
+    } catch {
+      // Fallback to HTTP status message
+    }
+    throw new Error(message);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return response.json() as Promise<T>;
+}
+
+export interface CreateProjectPayload {
+  name: string;
+  category: string;
+  description?: string;
+  status?: string;
+  client_name: string;
+  client_company?: string;
+  client_email?: string;
+  tech_stack: {
+    frontend: string;
+    backend: string;
+    database: string;
+    hosting: string;
+    other: string;
+  };
+  currency: string;
+  payment_type: 'fixed' | 'milestone' | 'custom';
+  template_id?: number | null;
+  pricing_mode?: PricingMode;
+  default_budget?: number;
+  negotiated_budget?: number;
+  discount_amount?: number;
+  other_charges?: number;
+  client_agreed_budget?: number | null;
+  total_budget?: number;
+  start_date?: string | null;
+  expected_delivery_date?: string | null;
+  allow_client_requests: boolean;
+  allow_client_task_visibility: boolean;
+  enable_payment_tracking: boolean;
+  enable_progress_sharing: boolean;
+  include_itemized_in_client_view: boolean;
+  features: Array<{
+    title: string;
+    description?: string;
+    group_name?: string;
+    category_slug: string;
+    status?: string;
+    priority: PriorityLevel;
+    price: number;
+    default_price?: number;
+    custom_price?: number | null;
+    quantity?: number;
+    estimated_days?: number;
+    is_required?: boolean;
+    is_custom?: boolean;
+    target_date?: string | null;
+  }>;
+  milestones: Array<{
+    title: string;
+    phase_name?: string;
+    description?: string;
+    amount: number;
+    percentage?: number;
+    progress_percent?: number;
+    start_date?: string | null;
+    due_date?: string | null;
+    status?: string;
+    sort_order?: number;
+  }>;
+  generate_share_link: boolean;
+}
+
+export interface TaskFilters {
+  status?: TaskStatus | 'all';
+  priority?: TaskPriority | 'all';
+  search?: string;
+  project_id?: number;
+  feature_id?: number;
+}
+
+export interface CreateTaskPayload {
+  title: string;
+  description?: string;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  due_date?: string | null;
+  project_id?: number | null;
+  feature_id?: number | null;
+  assignee_name?: string | null;
+  is_client_visible?: boolean;
+}
+
+export type UpdateTaskPayload = Partial<CreateTaskPayload>;
+
+export const apiClient = {
+  getDashboard(): Promise<DashboardData> {
+    return requestJson<DashboardData>('/dashboard');
+  },
+
+  getProjects(params?: { status?: string; search?: string; include_archived?: boolean }): Promise<{
+    items: ProjectSummary[];
+    total: number;
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.status && params.status !== 'all') qs.append('status', params.status);
+    if (params?.search?.trim()) qs.append('search', params.search.trim());
+    if (params?.include_archived) qs.append('include_archived', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson(`/projects${suffix}`);
+  },
+
+  createProject(payload: CreateProjectPayload): Promise<ProjectDetail> {
+    return requestJson<ProjectDetail>('/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getProjectDetail(projectId: number): Promise<ProjectDetail> {
+    return requestJson<ProjectDetail>(`/projects/${projectId}`);
+  },
+
+  updateProject(projectId: number, payload: Record<string, unknown>): Promise<ProjectDetail> {
+    return requestJson<ProjectDetail>(`/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  archiveProject(projectId: number): Promise<ProjectDetail> {
+    return requestJson<ProjectDetail>(`/projects/${projectId}/archive`, { method: 'POST' });
+  },
+
+  restoreProject(projectId: number): Promise<ProjectDetail> {
+    return requestJson<ProjectDetail>(`/projects/${projectId}/restore`, { method: 'POST' });
+  },
+
+  getFeatureCategories(): Promise<FeatureCategory[]> {
+    return requestJson<FeatureCategory[]>('/feature-categories');
+  },
+
+  getTemplates(search?: string): Promise<FeatureTemplateSummary[]> {
+    const qs = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    return requestJson<FeatureTemplateSummary[]>(`/templates${qs}`);
+  },
+
+  getTemplate(templateId: number): Promise<FeatureTemplateDetail> {
+    return requestJson<FeatureTemplateDetail>(`/templates/${templateId}`);
+  },
+
+  createTemplate(payload: {
+    category: string;
+    name: string;
+    description?: string;
+    icon?: string;
+    groups: FeatureTemplateDetail['groups'];
+  }): Promise<FeatureTemplateDetail> {
+    return requestJson<FeatureTemplateDetail>('/templates', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getProjectPricingHistory(projectId: number): Promise<PricingChangeLogItem[]> {
+    return requestJson<PricingChangeLogItem[]>(`/projects/${projectId}/pricing-history`);
+  },
+
+  getFeatures(params?: {
+    project_id?: number;
+    category?: string;
+    status?: string;
+    search?: string;
+  }): Promise<ProjectFeature[]> {
+    const qs = new URLSearchParams();
+    if (params?.project_id) qs.append('project_id', String(params.project_id));
+    if (params?.category && params.category !== 'all') qs.append('category', params.category);
+    if (params?.status && params.status !== 'all') qs.append('status', params.status);
+    if (params?.search?.trim()) qs.append('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<ProjectFeature[]>(`/features${suffix}`);
+  },
+
+  createFeature(
+    projectId: number,
+    payload: {
+      title: string;
+      description?: string;
+      group_name?: string;
+      category_slug: string;
+      status?: string;
+      priority: PriorityLevel;
+      price: number;
+      default_price?: number;
+      custom_price?: number | null;
+      quantity?: number;
+      estimated_days?: number;
+      is_custom?: boolean;
+      assignee_name?: string;
+      target_date?: string | null;
+    }
+  ): Promise<ProjectFeature> {
+    return requestJson<ProjectFeature>(`/projects/${projectId}/features`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateFeature(featureId: number, payload: Record<string, unknown>): Promise<ProjectFeature> {
+    return requestJson<ProjectFeature>(`/features/${featureId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteFeature(featureId: number): Promise<void> {
+    return requestJson<void>(`/features/${featureId}`, { method: 'DELETE' });
+  },
+
+  getClientRequests(projectId: number): Promise<ClientRequestItem[]> {
+    return requestJson<ClientRequestItem[]>(`/projects/${projectId}/client-requests`);
+  },
+
+  approveClientRequest(
+    projectId: number,
+    requestId: number,
+    payload: { price: number; category_slug?: string; target_date?: string | null; developer_notes?: string }
+  ): Promise<ClientRequestItem> {
+    return requestJson<ClientRequestItem>(
+      `/projects/${projectId}/client-requests/${requestId}/approve`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+  },
+
+  rejectClientRequest(
+    projectId: number,
+    requestId: number,
+    developer_notes?: string
+  ): Promise<ClientRequestItem> {
+    return requestJson<ClientRequestItem>(
+      `/projects/${projectId}/client-requests/${requestId}/reject`,
+      { method: 'POST', body: JSON.stringify({ developer_notes }) }
+    );
+  },
+
+  getTasks(filters?: TaskFilters): Promise<TaskListResponse> {
+    const qs = new URLSearchParams();
+    if (filters?.status && filters.status !== 'all') qs.append('status', filters.status);
+    if (filters?.priority && filters.priority !== 'all') qs.append('priority', filters.priority);
+    if (filters?.search?.trim()) qs.append('search', filters.search.trim());
+    if (filters?.project_id) qs.append('project_id', String(filters.project_id));
+    if (filters?.feature_id) qs.append('feature_id', String(filters.feature_id));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<TaskListResponse>(`/tasks${suffix}`);
+  },
+
+  createTask(payload: CreateTaskPayload): Promise<Task> {
+    return requestJson<Task>('/tasks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateTask(taskId: number, payload: UpdateTaskPayload): Promise<Task> {
+    return requestJson<Task>(`/tasks/${taskId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteTask(taskId: number): Promise<void> {
+    return requestJson<void>(`/tasks/${taskId}`, { method: 'DELETE' });
+  },
+
+  getTimeline(projectId: number): Promise<Milestone[]> {
+    return requestJson<Milestone[]>(`/projects/${projectId}/timeline`);
+  },
+
+  createMilestone(
+    projectId: number,
+    payload: {
+      title: string;
+      phase_name?: string;
+      description?: string;
+      amount?: number;
+      percentage?: number;
+      progress_percent?: number;
+      start_date?: string | null;
+      due_date?: string | null;
+      status?: string;
+    }
+  ): Promise<Milestone> {
+    return requestJson<Milestone>(`/projects/${projectId}/milestones`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateMilestone(milestoneId: number, payload: Record<string, unknown>): Promise<Milestone> {
+    return requestJson<Milestone>(`/milestones/${milestoneId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteMilestone(milestoneId: number): Promise<void> {
+    return requestJson<void>(`/milestones/${milestoneId}`, { method: 'DELETE' });
+  },
+
+  getPayments(params?: {
+    project_id?: number;
+    status?: string;
+    search?: string;
+  }): Promise<PaymentsListResponse> {
+    const qs = new URLSearchParams();
+    if (params?.project_id) qs.append('project_id', String(params.project_id));
+    if (params?.status && params.status !== 'all') qs.append('status', params.status);
+    if (params?.search?.trim()) qs.append('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<PaymentsListResponse>(`/payments${suffix}`);
+  },
+
+  createPayment(
+    projectId: number,
+    payload: {
+      title: string;
+      payment_kind: string;
+      amount_due: number;
+      amount_paid?: number;
+      due_date?: string | null;
+      method?: string | null;
+      transaction_ref?: string;
+      notes?: string;
+      milestone_id?: number | null;
+    }
+  ): Promise<PaymentRecord> {
+    return requestJson<PaymentRecord>(`/projects/${projectId}/payments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  recordPayment(
+    paymentId: number,
+    payload: { amount: number; method: string; transaction_ref?: string; notes?: string }
+  ): Promise<PaymentRecord> {
+    return requestJson<PaymentRecord>(`/payments/${paymentId}/record`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  prepareRazorpayIntent(paymentId: number): Promise<{
+    payment_id: number;
+    configured: boolean;
+    message: string;
+    amount_paise: number;
+    currency: string;
+  }> {
+    return requestJson(`/payments/${paymentId}/razorpay-intent`, { method: 'POST' });
+  },
+
+  generateInvoice(paymentId: number, notes?: string): Promise<InvoiceRecord> {
+    return requestJson<InvoiceRecord>(`/payments/${paymentId}/invoice`, {
+      method: 'POST',
+      body: JSON.stringify({ notes }),
+    });
+  },
+
+  getInvoices(projectId?: number): Promise<InvoiceRecord[]> {
+    const suffix = projectId ? `?project_id=${projectId}` : '';
+    return requestJson<InvoiceRecord[]>(`/invoices${suffix}`);
+  },
+
+  getShareLinks(projectId: number): Promise<ShareTokenSummary[]> {
+    return requestJson<ShareTokenSummary[]>(`/projects/${projectId}/share-links`);
+  },
+
+  createShareLink(
+    projectId: number,
+    payload: { label: string; expires_in_days?: number | null }
+  ): Promise<ShareTokenCreated> {
+    return requestJson<ShareTokenCreated>(`/projects/${projectId}/share-links`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  revokeShareLink(tokenId: number): Promise<ShareTokenSummary> {
+    return requestJson<ShareTokenSummary>(`/share-links/${tokenId}/revoke`, {
+      method: 'POST',
+    });
+  },
+
+  getActivity(params?: {
+    project_id?: number;
+    event_type?: string;
+    search?: string;
+  }): Promise<ActivityLogItem[]> {
+    const qs = new URLSearchParams();
+    if (params?.project_id) qs.append('project_id', String(params.project_id));
+    if (params?.event_type && params.event_type !== 'all') {
+      qs.append('event_type', params.event_type);
+    }
+    if (params?.search?.trim()) qs.append('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<ActivityLogItem[]>(`/activity${suffix}`);
+  },
+
+  getSettings(): Promise<DeveloperSettings> {
+    return requestJson<DeveloperSettings>('/settings');
+  },
+
+  updateSettings(payload: Partial<DeveloperSettings>): Promise<DeveloperSettings> {
+    return requestJson<DeveloperSettings>('/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getClientWorkspace(token: string): Promise<ClientWorkspaceData> {
+    return requestJson<ClientWorkspaceData>(`/client/${encodeURIComponent(token)}`);
+  },
+
+  submitClientRequest(
+    token: string,
+    payload: {
+      title: string;
+      description?: string;
+      priority: PriorityLevel;
+      suggested_deadline?: string | null;
+    }
+  ): Promise<ClientRequestItem> {
+    return requestJson<ClientRequestItem>(`/client/${encodeURIComponent(token)}/requests`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  submitClientFeedback(
+    token: string,
+    payload: {
+      author_name?: string;
+      rating?: number;
+      category: 'general' | 'design' | 'feature' | 'delivery';
+      message: string;
+    }
+  ) {
+    return requestJson(`/client/${encodeURIComponent(token)}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+};
+

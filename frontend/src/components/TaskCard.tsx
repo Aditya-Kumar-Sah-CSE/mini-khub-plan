@@ -1,5 +1,8 @@
 import React from 'react';
-import type { Task, TaskPriority, TaskStatus } from '../types/task';
+import { Calendar, Eye } from 'lucide-react';
+import type { Task } from '../types/task';
+import { formatShortDate } from '../utils/format';
+import { StatusBadge } from './common/StatusBadge';
 
 interface TaskCardProps {
   task: Task;
@@ -8,103 +11,71 @@ interface TaskCardProps {
   onDelete: (task: Task) => void;
 }
 
-const statusLabels: Record<TaskStatus, { label: string; color: string }> = {
-  todo: { label: 'To Do', color: '#6b7280' },
-  in_progress: { label: 'In Progress', color: '#2563eb' },
-  done: { label: 'Done', color: '#16a34a' },
-};
-
-const priorityLabels: Record<TaskPriority, { label: string; color: string }> = {
-  low: { label: 'Low', color: '#059669' },
-  medium: { label: 'Medium', color: '#d97706' },
-  high: { label: 'High', color: '#dc2626' },
-};
-
-export const TaskCard: React.FC<TaskCardProps> = ({ task, onView, onEdit, onDelete }) => {
-  const statusInfo = statusLabels[task.status];
-  const priorityInfo = priorityLabels[task.priority];
-
-  return (
-    <div
-      style={{
-        border: '1px solid #e5e7eb',
-        borderRadius: '8px',
-        padding: '16px',
-        backgroundColor: '#ffffff',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '10px',
-        boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-      }}
-    >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', flexWrap: 'wrap' }}>
-        <h3
-          onClick={() => onView(task)}
-          style={{ margin: 0, fontSize: '1.1rem', color: '#111827', cursor: 'pointer', wordBreak: 'break-word' }}
-        >
-          {task.title}
-        </h3>
-        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-          <span
-            style={{
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              padding: '2px 8px',
-              borderRadius: '999px',
-              backgroundColor: `${statusInfo.color}15`,
-              color: statusInfo.color,
-            }}
-          >
-            {statusInfo.label}
-          </span>
-          <span
-            style={{
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              padding: '2px 8px',
-              borderRadius: '999px',
-              backgroundColor: `${priorityInfo.color}15`,
-              color: priorityInfo.color,
-            }}
-          >
-            {priorityInfo.label}
-          </span>
-        </div>
-      </div>
-
-      {task.description && (
-        <p style={{ margin: 0, fontSize: '0.9rem', color: '#4b5563', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-          {task.description}
-        </p>
-      )}
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px', flexWrap: 'wrap', gap: '8px' }}>
-        <span style={{ fontSize: '0.8rem', color: '#6b7280' }}>
-          {task.due_date ? `Due: ${task.due_date}` : 'No due date'}
+export const TaskCard: React.FC<TaskCardProps> = ({ task, onView, onEdit, onDelete }) => (
+  <article className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-lg shadow-sm hover:border-secondary transition-colors duration-state-change flex flex-col gap-gutter-sm">
+    <div className="flex items-center justify-between gap-gutter-sm flex-wrap">
+      {task.feature_title ? (
+        <span className="px-gutter-sm py-0.5 rounded bg-surface-container text-secondary font-label text-label-sm">
+          {task.feature_title}
         </span>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <button onClick={() => onView(task)} style={btnSecondary}>View</button>
-          <button onClick={() => onEdit(task)} style={btnSecondary}>Edit</button>
-          <button onClick={() => onDelete(task)} style={btnDanger}>Delete</button>
-        </div>
+      ) : (
+        <span className="px-gutter-sm py-0.5 rounded bg-surface-container-low text-on-surface-variant font-label text-label-sm">
+          {task.project_name || 'General'}
+        </span>
+      )}
+      <div className="flex items-center gap-gutter-xs">
+        <StatusBadge value={task.priority} />
+        <StatusBadge value={task.status} />
       </div>
     </div>
-  );
-};
 
-const btnSecondary: React.CSSProperties = {
-  padding: '4px 10px',
-  fontSize: '0.85rem',
-  borderRadius: '6px',
-  border: '1px solid #d1d5db',
-  backgroundColor: '#f9fafb',
-  color: '#374151',
-  cursor: 'pointer',
-};
+    <h3
+      onClick={() => onView(task)}
+      className="font-title text-title-sm text-on-surface cursor-pointer hover:text-secondary break-words"
+    >
+      {task.title}
+    </h3>
 
-const btnDanger: React.CSSProperties = {
-  ...btnSecondary,
-  borderColor: '#fecaca',
-  backgroundColor: '#fef2f2',
-  color: '#dc2626',
-};
+    {task.description && (
+      <p className="text-body-sm text-on-surface-variant line-clamp-2">{task.description}</p>
+    )}
+
+    <footer className="pt-gutter-sm border-t border-outline-variant flex items-center justify-between gap-gutter-sm flex-wrap text-body-sm text-on-surface-variant">
+      <div className="flex items-center gap-gutter-md tabular-nums">
+        <span className="inline-flex items-center gap-1">
+          <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+          {task.due_date ? `Due ${formatShortDate(task.due_date)}` : 'No due date'}
+        </span>
+        {task.is_client_visible && (
+          <span className="inline-flex items-center gap-1 text-secondary">
+            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+            Client visible
+          </span>
+        )}
+      </div>
+      <div className="flex items-center gap-gutter-sm">
+        <button
+          type="button"
+          onClick={() => onView(task)}
+          className="font-label text-label-sm text-on-surface-variant hover:text-on-surface"
+        >
+          View
+        </button>
+        <button
+          type="button"
+          onClick={() => onEdit(task)}
+          className="font-label text-label-sm text-secondary hover:underline"
+        >
+          Edit
+        </button>
+        <button
+          type="button"
+          onClick={() => onDelete(task)}
+          className="font-label text-label-sm text-error hover:underline"
+        >
+          Delete
+        </button>
+      </div>
+    </footer>
+  </article>
+);

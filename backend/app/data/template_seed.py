@@ -1,0 +1,705 @@
+"""Idempotent industry-wise application feature template seed definitions."""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def _item(
+    title: str,
+    description: str,
+    default_price: int,
+    estimated_days: float = 1,
+    priority: str = "medium",
+    is_required: bool = False,
+) -> dict[str, Any]:
+    return {
+        "title": title,
+        "description": description,
+        "default_price": default_price,
+        "estimated_days": estimated_days,
+        "priority": priority,
+        "is_required": is_required,
+    }
+
+
+def _group(
+    slug: str,
+    name: str,
+    description: str,
+    items: list[dict[str, Any]],
+    is_core: bool = False,
+) -> dict[str, Any]:
+    return {
+        "slug": slug,
+        "name": name,
+        "description": description,
+        "is_core": is_core,
+        "items": items,
+    }
+
+
+FEATURE_TEMPLATES_SEED: list[dict[str, Any]] = [
+    # 1. E-Commerce Platform (7 groups, 63 features)
+    {
+        "slug": "ecommerce-platform",
+        "category": "E-Commerce Platform",
+        "name": "E-Commerce Platform",
+        "description": "Full-stack online store with catalog, cart, checkout, orders, admin panel, and marketing tools.",
+        "icon": "shopping-bag",
+        "groups": [
+            _group(
+                "core_setup",
+                "Core Setup",
+                "Foundation, layout, schema, and authentication essentials.",
+                [
+                    _item("Project Architecture", "Frontend/backend folder architecture, API standards, and environment setup", 3500, 1.5, "critical", True),
+                    _item("Responsive Layout", "Mobile-first responsive shell across desktop, tablet, and phone viewports", 3000, 1.5, "high", True),
+                    _item("Navigation System", "Header menus, category mega-menu, breadcrumbs, and footer links", 2000, 1, "high", True),
+                    _item("Database Schema", "Normalized schema, foreign keys, indexes, and initial migrations", 3000, 1.5, "critical", True),
+                    _item("Admin Dashboard", "Protected admin shell with navigation and summary widgets", 4000, 2, "high", True),
+                    _item("User Authentication", "JWT/session auth infrastructure with protected route guards", 3000, 1.5, "critical", True),
+                    _item("Login / Logout", "Email/password sign-in, session refresh, and clean logout flow", 1500, 0.5, "high", True),
+                    _item("User Registration", "Account signup flow with input validation and verification hooks", 2000, 1, "high", True),
+                    _item("User Profile Management", "Edit profile info, saved preferences, and password reset flow", 2000, 1, "medium", True),
+                ],
+                is_core=True,
+            ),
+            _group(
+                "product_management",
+                "Product Management",
+                "Catalog browsing, filtering, variants, and inventory control.",
+                [
+                    _item("Product Listing", "Paginated catalog grid with badges, price tags, and stock state", 4000, 2, "high"),
+                    _item("Product Details", "Rich PDP with specs, pricing, delivery info, and variant selector", 3000, 1.5, "high"),
+                    _item("Product Categories", "Multi-level category taxonomy with category landing views", 2000, 1, "high"),
+                    _item("Product Search", "Fast keyword search with instant suggestions and empty states", 2500, 1, "high"),
+                    _item("Product Filters", "Faceted filtering by price range, category, rating, and availability", 2500, 1.5, "medium"),
+                    _item("Product Sorting", "Sort by newest, price low-to-high, popularity, and ratings", 1000, 0.5, "low"),
+                    _item("Product Images", "Multi-image gallery with thumbnail switching and zoom preview", 2000, 1, "medium"),
+                    _item("Product Variants", "Size, color, and SKU option matrices with per-variant pricing", 3000, 1.5, "medium"),
+                    _item("Stock Management", "Real-time stock counters, out-of-stock states, and purchase limits", 2000, 1, "high"),
+                    _item("Inventory Management", "Bulk stock adjustments, low-stock threshold alerts, and SKU logs", 3000, 1.5, "medium"),
+                ],
+            ),
+            _group(
+                "shopping_experience",
+                "Shopping Experience",
+                "Cart persistence, wishlist, ratings, and discovery UX.",
+                [
+                    _item("Add to Cart", "Slide-over mini-cart and optimistic add-to-cart action", 2000, 1, "high"),
+                    _item("Remove from Cart", "Instant item removal with undo toast and total recalculation", 1000, 0.5, "medium"),
+                    _item("Update Cart Quantity", "Quantity stepper controls with live stock ceiling validation", 1500, 0.5, "medium"),
+                    _item("Wishlist", "Toggle and manage favorite products across sessions", 2500, 1, "medium"),
+                    _item("Saved Items", "Save-for-later list with one-click move back to cart", 1500, 0.5, "low"),
+                    _item("Product Reviews", "Verified buyer review submissions with moderation queue", 2500, 1.5, "medium"),
+                    _item("Product Ratings", "5-star rating aggregation and distribution histogram", 1500, 0.5, "low"),
+                    _item("Recently Viewed Products", "Persistent shelf showing recently browsed catalog items", 1500, 0.5, "low"),
+                    _item("Related Products", "Category and tag-based cross-sell recommendations on PDP", 2000, 1, "low"),
+                ],
+            ),
+            _group(
+                "checkout_payments",
+                "Checkout & Payments",
+                "Address book, Razorpay/UPI, COD, verification, invoices, and refunds.",
+                [
+                    _item("Checkout System", "Multi-step or single-page checkout flow with validation", 4500, 2, "critical"),
+                    _item("Address Management", "Save, edit, select, and set default shipping addresses", 2000, 1, "high"),
+                    _item("Order Summary", "Itemized subtotal, shipping, tax, discount, and payable total", 1500, 0.5, "high"),
+                    _item("Razorpay Integration", "Server-side order creation and Razorpay Checkout integration", 5000, 2, "critical"),
+                    _item("UPI Payments", "UPI intent/link checkout readiness and manual UTR reconciliation", 2500, 1, "high"),
+                    _item("Payment Verification", "HMAC-SHA256 signature verification and webhook idempotency", 2500, 1, "critical"),
+                    _item("Cash on Delivery", "COD eligibility checks, fee rules, and confirmation flow", 1500, 0.5, "medium"),
+                    _item("Payment History", "Searchable transaction log with status and method breakdown", 2000, 1, "medium"),
+                    _item("Automated Invoices", "Invoice numbering, line-item snapshot, and print/PDF view", 2500, 1, "medium"),
+                    _item("Refund Management", "Full/partial refund workflow with status and reason tracking", 3000, 1.5, "low"),
+                ],
+            ),
+            _group(
+                "order_management",
+                "Order Management",
+                "Full lifecycle from placement to shipping and returns.",
+                [
+                    _item("Order Placement", "Atomic order creation with inventory decrement and confirmation", 3000, 1.5, "critical"),
+                    _item("Order History", "Customer orders list with filters, details, and reorder action", 2000, 1, "high"),
+                    _item("Order Tracking", "Milestone timeline for packed, shipped, out-for-delivery, delivered", 3000, 1.5, "high"),
+                    _item("Order Status Management", "Admin transitions with validated status flow and timestamps", 2000, 1, "high"),
+                    _item("Cancel Order", "Self-service cancellation window with automatic stock restoration", 1500, 0.5, "medium"),
+                    _item("Return & Replacement", "Return request workflow, reason codes, and approval states", 3000, 1.5, "medium"),
+                    _item("Shipping Integration", "Courier rate/AWB hook architecture (Shiprocket/Delhivery ready)", 4000, 2, "medium"),
+                    _item("Delivery Management", "Pincode serviceability checks, ETA rules, and delivery notes", 2500, 1, "low"),
+                ],
+            ),
+            _group(
+                "admin_features",
+                "Admin Features",
+                "Store operations, customers, coupons, and executive reporting.",
+                [
+                    _item("Admin Authentication", "Role-gated admin access with audit logging", 2500, 1, "critical"),
+                    _item("Dashboard Analytics", "KPI cards, order trends, AOV, and top-selling products", 3500, 1.5, "high"),
+                    _item("Product Management", "Admin CRUD for products, media uploads, pricing, and publish state", 3500, 2, "high"),
+                    _item("Order Management", "Admin order queue, packing slips, filters, and bulk status updates", 3000, 1.5, "high"),
+                    _item("Customer Management", "Customer directory, order counts, lifetime spend, and notes", 2500, 1, "medium"),
+                    _item("Coupon Management", "Create, edit, activate, and expire promotional coupon codes", 2500, 1, "medium"),
+                    _item("Discount Management", "Percentage, flat, category-level, and minimum-cart discount rules", 2000, 1, "medium"),
+                    _item("Sales Reports", "Filterable daily/monthly sales exports in CSV format", 2500, 1, "low"),
+                    _item("Revenue Reports", "Gross vs net revenue, taxes, refunds, and payout summaries", 2500, 1, "low"),
+                ],
+            ),
+            _group(
+                "marketing_advanced",
+                "Marketing & Advanced Features",
+                "Notifications, growth loops, SEO, and analytics.",
+                [
+                    _item("Email Notifications", "Transactional templates for orders, dispatch, and password resets", 2500, 1, "medium"),
+                    _item("SMS Notifications", "OTP and order alert integration hooks", 2000, 1, "low"),
+                    _item("Push Notifications", "Browser/mobile push alert subscription and dispatch", 3000, 1.5, "low"),
+                    _item("Coupon System", "Checkout coupon validation with usage limits and expiry checks", 3000, 1.5, "medium"),
+                    _item("Referral System", "Unique referral codes with reward credit tracking", 3500, 1.5, "low"),
+                    _item("Product Recommendations", "Smart bundle and co-purchase suggestions", 3500, 1.5, "low"),
+                    _item("SEO Optimization", "Meta tags, OpenGraph previews, sitemap, and canonical URLs", 2000, 1, "medium"),
+                    _item("Google Analytics", "GA4 conversion events for views, cart adds, and purchases", 1500, 0.5, "low"),
+                ],
+            ),
+        ],
+    },
+    # 2. Educational Platform / LMS (9 groups, 73 features)
+    {
+        "slug": "educational-platform-lms",
+        "category": "Educational Platform / LMS",
+        "name": "Educational Platform / LMS",
+        "description": "Online learning platform with courses, video player, quizzes, assessments, instructor tools, and billing.",
+        "icon": "graduation-cap",
+        "groups": [
+            _group(
+                "core_setup",
+                "Core Setup",
+                "Core architecture, roles, authentication, and database foundation.",
+                [
+                    _item("Application Architecture", "Modular LMS backend/frontend architecture and API contracts", 3500, 1.5, "critical", True),
+                    _item("Responsive Dashboard", "Adaptive learning shell for desktop, tablet, and mobile devices", 3000, 1.5, "high", True),
+                    _item("User Authentication", "Secure token authentication and route protection middleware", 3000, 1.5, "critical", True),
+                    _item("Login / Logout", "Sign-in, session persistence, and logout workflows", 1500, 0.5, "high", True),
+                    _item("Student Registration", "Student onboarding signup with profile capture", 2000, 1, "high", True),
+                    _item("Instructor Registration", "Instructor application and approval onboarding flow", 2000, 1, "medium", True),
+                    _item("Role Management", "RBAC permissions separating student, instructor, and admin views", 3000, 1.5, "critical", True),
+                    _item("Database Setup", "Normalized LMS relational schema, indexing, and migrations", 3000, 1.5, "critical", True),
+                ],
+                is_core=True,
+            ),
+            _group(
+                "student_module",
+                "Student Module",
+                "Learner dashboard, enrollment, progress tracking, and certificates.",
+                [
+                    _item("Student Dashboard", "Overview of enrolled courses, streaks, and upcoming tests", 3000, 1.5, "high"),
+                    _item("Student Profile", "Learner profile, bio, avatar, and notification settings", 1500, 0.5, "medium"),
+                    _item("Course Enrollment", "One-click free enrollment and post-purchase auto-enrollment", 2500, 1, "high"),
+                    _item("My Courses", "Filterable library of active, completed, and bookmarked courses", 2000, 1, "high"),
+                    _item("Learning Progress", "Percentage completion across lessons, chapters, and modules", 2500, 1, "high"),
+                    _item("Course Completion Tracking", "Criteria engine marking courses done and unlocking certificates", 2000, 1, "medium"),
+                    _item("Certificates", "Dynamic completion certificate generation and PDF download", 3000, 1.5, "medium"),
+                    _item("Learning History", "Chronological log of watched lessons and completed quizzes", 1500, 0.5, "low"),
+                    _item("Bookmarks", "Quick save for courses, lessons, and study resources", 1500, 0.5, "low"),
+                ],
+            ),
+            _group(
+                "course_management",
+                "Course Management",
+                "Course authoring, curriculum structure, video, and study materials.",
+                [
+                    _item("Create Courses", "Guided course builder with metadata, level, and pricing", 3000, 1.5, "high"),
+                    _item("Edit Courses", "Draft/publish workflow with live content updates", 2000, 1, "high"),
+                    _item("Course Categories", "Nested subject categories and topic tags", 1500, 0.5, "medium"),
+                    _item("Course Description", "Rich overview, prerequisites, outcomes, and syllabus summary", 1500, 0.5, "medium"),
+                    _item("Course Thumbnail", "Image upload, preview, and CDN optimization hooks", 1500, 0.5, "low"),
+                    _item("Course Curriculum", "Ordered module/section outline with drag-friendly sorting", 2500, 1, "high"),
+                    _item("Chapters & Lessons", "Nested chapters containing video, text, and quiz lessons", 3000, 1.5, "high"),
+                    _item("Video Lectures", "Cloud video hosting integration and streaming metadata", 3500, 1.5, "high"),
+                    _item("PDF Materials", "Inline PDF viewer and chapter slide attachments", 2000, 1, "medium"),
+                    _item("Downloadable Resources", "Secure signed download links for code samples and worksheets", 2000, 1, "medium"),
+                ],
+            ),
+            _group(
+                "learning_features",
+                "Learning Features",
+                "Interactive study room, notes, assignments, and doubt resolution.",
+                [
+                    _item("Video Player", "Adaptive video player with speed control and fullscreen", 3000, 1.5, "high"),
+                    _item("Video Progress Tracking", "Auto-resume playback position and mark-complete threshold", 2500, 1, "high"),
+                    _item("Notes", "Timestamped personal learner notes tied to lessons", 2000, 1, "medium"),
+                    _item("Bookmarks", "Save key timestamps and tricky lessons for revision", 1500, 0.5, "low"),
+                    _item("Quizzes", "Inline chapter quizzes with instant feedback explanations", 3000, 1.5, "high"),
+                    _item("Practice Tests", "Timed mock exams with section breakdowns", 3000, 1.5, "medium"),
+                    _item("Assignments", "File/link submission workflow with due dates", 2500, 1.5, "medium"),
+                    _item("Question Bank", "Reusable tagged repository of MCQs and prompts", 2500, 1, "medium"),
+                    _item("Discussion Section", "Lesson-level threaded comments and upvotes", 2500, 1.5, "medium"),
+                    _item("Doubt Resolution", "Q&A ticket queue assigning learner doubts to instructors", 3000, 1.5, "medium"),
+                ],
+            ),
+            _group(
+                "instructor_module",
+                "Instructor Module",
+                "Creator studio for publishing, grading, and tracking student outcomes.",
+                [
+                    _item("Instructor Dashboard", "Overview of enrollments, ratings, revenue, and pending reviews", 3000, 1.5, "high"),
+                    _item("Create Course", "Instructor self-service course submission wizard", 2500, 1, "high"),
+                    _item("Upload Content", "Batch video, slide, and resource upload management", 3000, 1.5, "high"),
+                    _item("Manage Students", "Roster view with enrollment status and progress indicators", 2000, 1, "medium"),
+                    _item("Track Course Performance", "Drop-off analytics, watch time, and quiz pass rates", 2500, 1, "medium"),
+                    _item("Assignment Evaluation", "Grading rubric, feedback comments, and score publishing", 2500, 1.5, "medium"),
+                    _item("Student Feedback", "Course rating replies and learner review summaries", 1500, 0.5, "low"),
+                ],
+            ),
+            _group(
+                "assessment_system",
+                "Assessment System",
+                "Automated testing, coding evaluation, leaderboards, and analytics.",
+                [
+                    _item("Online Tests", "Proctor-friendly timed test engine with auto-submit", 3500, 1.5, "high"),
+                    _item("MCQ Questions", "Single/multiple-choice questions with randomized ordering", 2000, 1, "high"),
+                    _item("Coding Questions", "Code editor prompt interface and test-case runner hooks", 5000, 2.5, "medium"),
+                    _item("Automatic Evaluation", "Instant scoring rules, partial marks, and negative marking", 2500, 1, "high"),
+                    _item("Test Results", "Detailed scorecards with correct-answer walkthroughs", 2000, 1, "medium"),
+                    _item("Leaderboard", "Cohort and global rankings with tie-breaking rules", 2000, 1, "low"),
+                    _item("Performance Analytics", "Topic-wise strengths, accuracy trends, and percentile charts", 3000, 1.5, "medium"),
+                ],
+            ),
+            _group(
+                "payment_module",
+                "Payment Module",
+                "Paid course monetization, checkout, access control, and invoices.",
+                [
+                    _item("Paid Courses", "Per-course pricing, bundles, and promotional discounts", 2500, 1, "high"),
+                    _item("Course Purchases", "Checkout flow linking order confirmation to enrollment", 3000, 1.5, "high"),
+                    _item("Payment Gateway", "Razorpay checkout integration with verified callbacks", 4500, 2, "critical"),
+                    _item("UPI Payments", "UPI link/intent support and manual reconciliation", 2000, 1, "high"),
+                    _item("Transaction History", "Learner and admin billing records with filter controls", 2000, 1, "medium"),
+                    _item("Course Access Management", "Expiry windows, manual grants, and revocation controls", 2000, 1, "medium"),
+                    _item("Invoices", "Automated invoice numbering and printable receipts", 2500, 1, "medium"),
+                ],
+            ),
+            _group(
+                "admin_panel",
+                "Admin Panel",
+                "Platform moderation, approvals, revenue, and operational reports.",
+                [
+                    _item("Admin Dashboard", "Platform-wide KPIs for active learners, courses, and revenue", 3500, 1.5, "high"),
+                    _item("Student Management", "Search, suspend, verify, and inspect student records", 2000, 1, "medium"),
+                    _item("Instructor Management", "Approve instructor profiles and manage payout splits", 2500, 1, "medium"),
+                    _item("Course Approval", "Moderation review queue prior to public catalog launch", 2000, 1, "high"),
+                    _item("Content Management", "CMS controls for banners, featured tracks, and policies", 2500, 1, "low"),
+                    _item("Revenue Analytics", "Sales breakdown by course, instructor, and billing period", 3000, 1.5, "medium"),
+                    _item("Platform Analytics", "Retention cohorts, daily active learners, and completion trends", 3000, 1.5, "low"),
+                    _item("Reports", "Downloadable CSV summaries for operations and finance", 2000, 1, "low"),
+                ],
+            ),
+            _group(
+                "advanced_features",
+                "Advanced Features",
+                "Live classrooms, AI tutoring, verification, and personalization.",
+                [
+                    _item("Live Classes", "Scheduled live sessions with Zoom/Meet link integration", 4000, 2, "medium"),
+                    _item("Attendance", "Automated live-class attendance capture and export", 2000, 1, "low"),
+                    _item("Notifications", "Course announcements, deadline alerts, and email hooks", 2500, 1, "medium"),
+                    _item("AI Learning Assistant", "Context-aware Q&A helper trained on lesson transcripts", 6000, 3, "low"),
+                    _item("Personalized Recommendations", "Next-course and revision topic suggestions", 3500, 1.5, "low"),
+                    _item("Learning Analytics", "Predictive risk flags for stalled learners", 3500, 1.5, "low"),
+                    _item("Certificate Verification", "Public QR/code lookup page validating issued certificates", 2500, 1, "medium"),
+                ],
+            ),
+        ],
+    },
+    # 3. SaaS Application (16 features)
+    {
+        "slug": "saas-application",
+        "category": "SaaS Application",
+        "name": "SaaS Application",
+        "description": "Multi-tenant SaaS starter with organizations, RBAC, billing plans, usage metering, and API keys.",
+        "icon": "cloud",
+        "groups": [
+            _group(
+                "core_platform",
+                "Core Platform & Multi-Tenancy",
+                "Authentication, workspaces, roles, and team onboarding.",
+                [
+                    _item("User Authentication", "JWT/OAuth auth, session management, and route guards", 4000, 2, "critical", True),
+                    _item("Organization Management", "Tenant entities, branding metadata, and lifecycle controls", 3500, 1.5, "critical", True),
+                    _item("Workspace Management", "Multi-workspace switcher with scoped data isolation", 3500, 1.5, "high", True),
+                    _item("Role-Based Access", "Granular RBAC permissions (Owner, Admin, Member, Viewer)", 3500, 1.5, "critical", True),
+                    _item("Team Invitations", "Tokenized email invites, pending queue, and role assignment", 2500, 1, "high"),
+                ],
+                is_core=True,
+            ),
+            _group(
+                "billing_metering",
+                "Subscriptions & Metering",
+                "Plans, billing portal, usage quotas, and developer API access.",
+                [
+                    _item("Subscription Management", "Recurring billing lifecycle, upgrades, and cancellations", 4500, 2, "high"),
+                    _item("Free and Paid Plans", "Feature-flagged pricing tiers with entitlement matrix", 3000, 1.5, "high"),
+                    _item("Billing Dashboard", "Invoice history, active plan summary, and payment methods", 3000, 1.5, "medium"),
+                    _item("Usage Tracking", "Per-tenant consumption counters and quota events", 3000, 1.5, "medium"),
+                    _item("Usage Limits", "Soft warnings and hard enforcement thresholds by plan", 2500, 1, "medium"),
+                    _item("API Keys", "Scoped API key generation, hashing, rotation, and revocation", 3000, 1.5, "medium"),
+                    _item("API Integration", "Outbound webhooks, retries, and external service connectors", 3500, 1.5, "medium"),
+                ],
+            ),
+            _group(
+                "ops_governance",
+                "Admin, Analytics & Governance",
+                "Notifications, operational dashboard, and compliance audit trails.",
+                [
+                    _item("Notifications", "In-app and email alerts for team and billing events", 2500, 1, "medium"),
+                    _item("Admin Dashboard", "Super-admin tenant overview, MRR metrics, and flags", 4000, 2, "high"),
+                    _item("Analytics", "Product activation funnels, retention, and usage trends", 3500, 1.5, "medium"),
+                    _item("Audit Logs", "Immutable tenant event log for security and compliance", 3000, 1.5, "medium"),
+                ],
+            ),
+        ],
+    },
+    # 4. Sales & CRM Platform (15 features)
+    {
+        "slug": "sales-crm-platform",
+        "category": "Sales & CRM Platform",
+        "name": "Sales & CRM Platform",
+        "description": "End-to-end CRM covering lead capture, pipelines, deals, follow-ups, email sync, and revenue reports.",
+        "icon": "users",
+        "groups": [
+            _group(
+                "crm_core",
+                "Contacts & Pipeline Core",
+                "Lead capture, customer directory, and deal pipeline boards.",
+                [
+                    _item("Lead Management", "Lead capture, qualification status, source tags, and conversion", 3500, 1.5, "critical", True),
+                    _item("Contact Management", "Unified contact directory with search and custom attributes", 3000, 1.5, "high", True),
+                    _item("Customer Profiles", "360-degree account timeline linking deals, calls, and notes", 3000, 1.5, "high", True),
+                    _item("Sales Pipeline", "Kanban stage board with drag/status moves and stage values", 4000, 2, "critical", True),
+                    _item("Deal Management", "Deal amounts, close probabilities, owners, and win/loss reasons", 3500, 1.5, "high"),
+                ],
+                is_core=True,
+            ),
+            _group(
+                "crm_productivity",
+                "Activities & Automation",
+                "Follow-ups, tasks, email sync, and team coordination.",
+                [
+                    _item("Follow-up Scheduling", "Reminder calendar for calls, demos, and renewal check-ins", 2500, 1, "high"),
+                    _item("Activity Tracking", "Log calls, emails, meetings, and notes chronologically", 2500, 1, "high"),
+                    _item("Task Management", "Assign sales tasks with due dates and priority badges", 2500, 1, "medium"),
+                    _item("Email Integration", "SMTP/IMAP or API email logging and template sending", 4000, 2, "medium"),
+                    _item("Team Management", "Sales rep hierarchies, territories, and quotas", 2500, 1, "medium"),
+                    _item("Notifications", "Deal stage alerts and overdue follow-up reminders", 2000, 1, "medium"),
+                ],
+            ),
+            _group(
+                "crm_insights",
+                "Segmentation & Reporting",
+                "Customer segments, forecasting, analytics, and exports.",
+                [
+                    _item("Customer Segmentation", "Dynamic filter groups by industry, value, and lifecycle", 2500, 1, "medium"),
+                    _item("Sales Reports", "Pipeline velocity, rep leaderboards, and conversion funnels", 3000, 1.5, "medium"),
+                    _item("Revenue Analytics", "Monthly recurring, won/lost, and forecasted revenue charts", 3000, 1.5, "high"),
+                    _item("Export Reports", "CSV/Excel downloads for deals, contacts, and forecasts", 1500, 0.5, "low"),
+                ],
+            ),
+        ],
+    },
+    # 5. Business Management System (12 features)
+    {
+        "slug": "business-management-system",
+        "category": "Business Management System",
+        "name": "Business Management System",
+        "description": "Internal ERP/operations suite for HR, attendance, leaves, projects, expenses, and invoicing.",
+        "icon": "briefcase",
+        "groups": [
+            _group(
+                "hr_org",
+                "Organization & HR",
+                "Employees, departments, roles, attendance, and leave workflows.",
+                [
+                    _item("Employee Management", "Employee records, onboarding status, and directory", 3500, 1.5, "critical", True),
+                    _item("Department Management", "Org hierarchy, department heads, and cost centers", 2000, 1, "high", True),
+                    _item("Role Management", "Access permissions across HR, finance, and operations", 3000, 1.5, "critical", True),
+                    _item("Attendance", "Daily check-in/out logs, shifts, and monthly summary", 3000, 1.5, "high"),
+                    _item("Leave Management", "Leave balances, request approvals, and holiday calendar", 2500, 1, "medium"),
+                ],
+                is_core=True,
+            ),
+            _group(
+                "ops_work",
+                "Operations & Documents",
+                "Projects, internal tasks, and centralized document storage.",
+                [
+                    _item("Task Management", "Assign internal operational tasks with deadlines and status", 2500, 1, "high"),
+                    _item("Project Management", "Track internal initiatives, owners, and milestone progress", 3500, 1.5, "high"),
+                    _item("Document Management", "Categorized file repository with versioning and access rules", 3000, 1.5, "medium"),
+                ],
+            ),
+            _group(
+                "finance_bi",
+                "Finance & Analytics",
+                "Expense approvals, invoicing, reports, and dashboards.",
+                [
+                    _item("Expense Tracking", "Reimbursement claims, categories, receipt attachments, and approvals", 2500, 1, "medium"),
+                    _item("Invoice Management", "Generate, track, and reconcile company invoices", 3000, 1.5, "high"),
+                    _item("Reports", "Departmental HR, attendance, and financial CSV reports", 2000, 1, "low"),
+                    _item("Analytics", "Executive KPI dashboard for headcount, spend, and billings", 3000, 1.5, "medium"),
+                ],
+            ),
+        ],
+    },
+    # 6. Portfolio / Business Website (12 features)
+    {
+        "slug": "portfolio-business-website",
+        "category": "Portfolio / Business Website",
+        "name": "Portfolio / Business Website",
+        "description": "High-converting marketing and portfolio website with CMS, blog, gallery, SEO, and analytics.",
+        "icon": "globe",
+        "groups": [
+            _group(
+                "site_pages",
+                "Core Website Pages",
+                "Responsive brand presence and primary lead-generation pages.",
+                [
+                    _item("Homepage", "Hero section, value proposition, CTAs, and responsive layout", 3500, 1.5, "critical", True),
+                    _item("About Us", "Company story, team bios, mission, and credibility markers", 1500, 0.5, "high", True),
+                    _item("Services", "Structured service offerings with scope and inquiry links", 2000, 1, "high", True),
+                    _item("Portfolio / Projects", "Filterable case studies with detail views and outcomes", 3000, 1.5, "high"),
+                    _item("Testimonials", "Client quote carousel and star ratings social proof", 1200, 0.5, "medium"),
+                    _item("Contact Form", "Validated lead capture form with email notification hook", 1500, 0.5, "high", True),
+                ],
+                is_core=True,
+            ),
+            _group(
+                "content_growth",
+                "CMS, Content & Growth",
+                "Publishing tools, media gallery, SEO, and traffic insights.",
+                [
+                    _item("Blog", "Categorized articles with reading time and slug routing", 2500, 1, "medium"),
+                    _item("SEO", "Metadata, structured schema, sitemap.xml, and robots rules", 2000, 1, "high"),
+                    _item("Admin CMS", "Easy editor to manage pages, projects, posts, and leads", 4000, 2, "medium"),
+                    _item("Image Gallery", "Optimized grid with lightbox viewer and lazy loading", 1800, 0.5, "low"),
+                    _item("Social Media Integration", "Share buttons, social links, and OpenGraph previews", 1000, 0.5, "low"),
+                    _item("Analytics", "GA4/Plausible traffic and form-conversion tracking", 1200, 0.5, "low"),
+                ],
+            ),
+        ],
+    },
+    # 7. Food Delivery Platform
+    {
+        "slug": "food-delivery-platform",
+        "category": "Food Delivery Platform",
+        "name": "Food Delivery Platform",
+        "description": "Ordering app with restaurants, menus, cart, live delivery tracking, payments, and partner dashboards.",
+        "icon": "utensils",
+        "groups": [
+            _group(
+                "core_setup",
+                "Core Setup",
+                "Architecture, auth, location service, and responsive UI.",
+                [
+                    _item("Project Architecture & Auth", "Multi-role setup for customers, restaurants, and riders", 5000, 2, "critical", True),
+                    _item("Address & Location Picker", "Saved delivery addresses and serviceability checks", 3000, 1.5, "high", True),
+                ],
+                is_core=True,
+            ),
+            _group(
+                "ordering",
+                "Restaurants & Ordering",
+                "Menus, customization, cart, checkout, and order lifecycle.",
+                [
+                    _item("Restaurant Listing & Search", "Cuisine filters, ratings, delivery ETA, and search", 4000, 2, "high"),
+                    _item("Menu & Add-on Customizer", "Categories, veg/non-veg tags, modifiers, and combos", 3500, 1.5, "high"),
+                    _item("Cart & UPI/Razorpay Checkout", "Multi-item cart, promo codes, tips, and verified payments", 5500, 2.5, "critical"),
+                    _item("Live Order Tracking", "Order prep, pickup, and live delivery status timeline", 4500, 2, "high"),
+                ],
+            ),
+            _group(
+                "partners",
+                "Partner & Admin Panels",
+                "Kitchen console, rider dispatch, and settlement reports.",
+                [
+                    _item("Restaurant Dashboard", "Accept/reject orders, prep timers, and menu availability", 4500, 2, "high"),
+                    _item("Delivery Rider Workflow", "Assigned orders, pickup confirmation, and completion", 4000, 2, "medium"),
+                    _item("Admin Analytics & Payouts", "Commission rules, restaurant settlements, and order reports", 3500, 1.5, "medium"),
+                ],
+            ),
+        ],
+    },
+    # 8. Booking & Appointment System
+    {
+        "slug": "booking-appointment-system",
+        "category": "Booking & Appointment System",
+        "name": "Booking & Appointment System",
+        "description": "Scheduling platform with availability slots, calendar sync, reminders, and advance payments.",
+        "icon": "calendar-check",
+        "groups": [
+            _group(
+                "core_booking",
+                "Core Scheduling",
+                "Availability management, services, and slot booking.",
+                [
+                    _item("User & Provider Auth", "Customer and staff login with role separation", 3500, 1.5, "critical", True),
+                    _item("Service & Duration Catalog", "Define services, durations, buffers, and fees", 2500, 1, "high", True),
+                    _item("Real-Time Slot Picker", "Timezone-safe availability preventing double bookings", 4500, 2, "critical", True),
+                    _item("Booking Lifecycle", "Confirm, reschedule, cancel, and no-show status flow", 3000, 1.5, "high"),
+                ],
+                is_core=True,
+            ),
+            _group(
+                "booking_extras",
+                "Payments & Reminders",
+                "Deposits, notifications, calendar sync, and reporting.",
+                [
+                    _item("Advance Deposit Payments", "Razorpay/UPI booking deposit and receipt generation", 4000, 1.5, "medium"),
+                    _item("Email / WhatsApp Reminders", "Automated confirmation and pre-appointment alerts", 2500, 1, "medium"),
+                    _item("Google Calendar Sync", "Two-way busy-slot blocking and event invites", 3500, 1.5, "low"),
+                    _item("Staff & Revenue Dashboard", "Utilization, daily schedule, and payout overview", 3000, 1.5, "medium"),
+                ],
+            ),
+        ],
+    },
+    # 9. Job Portal
+    {
+        "slug": "job-portal",
+        "category": "Job Portal",
+        "name": "Job Portal",
+        "description": "Recruitment marketplace connecting candidates and employers with resumes, ATS stages, and alerts.",
+        "icon": "file-search",
+        "groups": [
+            _group(
+                "portal_core",
+                "Core Platform",
+                "Candidate/employer accounts, job listings, and search.",
+                [
+                    _item("Auth & Role Management", "Candidate, employer, and admin accounts", 3500, 1.5, "critical", True),
+                    _item("Job Posting & Moderation", "Rich job editor with skills, salary range, and approval flow", 3500, 1.5, "high", True),
+                    _item("Job Search & Filters", "Search by title, location, remote, experience, and salary", 3500, 1.5, "high", True),
+                ],
+                is_core=True,
+            ),
+            _group(
+                "portal_workflow",
+                "Candidate & Recruiter Workflows",
+                "Applications, resumes, ATS pipeline, and notifications.",
+                [
+                    _item("Candidate Profile & Resume Upload", "Structured CV profile with secure PDF resume upload", 3000, 1.5, "high"),
+                    _item("One-Click Applications", "Track applied jobs, status updates, and saved listings", 2500, 1, "high"),
+                    _item("Employer ATS Pipeline", "Shortlist, interview scheduling, offer, and rejection stages", 4500, 2, "medium"),
+                    _item("Job Alerts & Notifications", "Saved search email alerts and application updates", 2500, 1, "low"),
+                    _item("Featured Listings & Billing", "Paid job boost tiers and invoice history", 3500, 1.5, "low"),
+                ],
+            ),
+        ],
+    },
+    # 10. Social Networking Platform
+    {
+        "slug": "social-networking-platform",
+        "category": "Social Networking Platform",
+        "name": "Social Networking Platform",
+        "description": "Community platform with profiles, feeds, posts, likes/comments, messaging, and moderation.",
+        "icon": "share-2",
+        "groups": [
+            _group(
+                "social_core",
+                "Profiles & Feed Core",
+                "Accounts, profiles, social graph, and content feed.",
+                [
+                    _item("Auth & User Profiles", "Handles, bios, avatars, privacy settings, and cover photos", 4000, 2, "critical", True),
+                    _item("Follow / Friend Graph", "Follow/unfollow, connection requests, and counts", 3000, 1.5, "high", True),
+                    _item("Post Creation & Media", "Text, image, and link posts with editing and deletion", 4000, 2, "critical", True),
+                    _item("Activity Feed", "Paginated following and discovery feed ranking", 4000, 2, "high"),
+                ],
+                is_core=True,
+            ),
+            _group(
+                "social_engage",
+                "Engagement & Safety",
+                "Reactions, comments, messaging, alerts, and moderation.",
+                [
+                    _item("Likes, Comments & Shares", "Nested replies, reactions, and bookmarking", 3500, 1.5, "high"),
+                    _item("Real-Time Notifications", "Alerts for mentions, replies, likes, and new followers", 3000, 1.5, "medium"),
+                    _item("Direct Messaging", "1:1 private chat threads with read status", 5500, 2.5, "medium"),
+                    _item("Reporting & Moderation Panel", "Content flagging, bans, and admin review queue", 3500, 1.5, "medium"),
+                ],
+            ),
+        ],
+    },
+    # 11. Mobile Application Backend
+    {
+        "slug": "mobile-application-backend",
+        "category": "Mobile Application Backend",
+        "name": "Mobile Application Backend",
+        "description": "Mobile-ready API backend with token auth, push notifications, media uploads, and offline sync hooks.",
+        "icon": "smartphone",
+        "groups": [
+            _group(
+                "mobile_core",
+                "Core API & Auth",
+                "Mobile auth, versioning, schema, and device management.",
+                [
+                    _item("REST API Architecture & Versioning", "OpenAPI-documented `/v1` routes with standardized errors", 4000, 1.5, "critical", True),
+                    _item("Auth, Refresh Tokens & OTP Hooks", "Short-lived JWTs, refresh rotation, and phone/email OTP", 4500, 2, "critical", True),
+                    _item("Database Schema & Migrations", "Indexed relational schema and automated migration scripts", 3500, 1.5, "critical", True),
+                ],
+                is_core=True,
+            ),
+            _group(
+                "mobile_services",
+                "Mobile Services",
+                "Push alerts, cloud storage, sync, and telemetry.",
+                [
+                    _item("FCM / APNs Push Notifications", "Device token registry and topic/targeted notifications", 3500, 1.5, "high"),
+                    _item("Media Upload & Presigned URLs", "Secure S3/R2 image and document upload endpoints", 3000, 1.5, "high"),
+                    _item("In-App Purchase / Payment Hooks", "Server verification for Razorpay/App Store receipts", 4000, 2, "medium"),
+                    _item("Rate Limiting & API Security", "Per-IP/user throttling, CORS, and audit logs", 2500, 1, "high"),
+                    _item("Admin API & Monitoring", "Health endpoints, structured logs, and basic admin controls", 3000, 1, "medium"),
+                ],
+            ),
+        ],
+    },
+    # 12. API & Backend Service
+    {
+        "slug": "api-backend-service",
+        "category": "API & Backend Service",
+        "name": "API & Backend Service",
+        "description": "Scalable backend microservice with auth, validation, queues, webhooks, docs, and tests.",
+        "icon": "server",
+        "groups": [
+            _group(
+                "api_core",
+                "Core Service",
+                "Routing, schema validation, database layer, and OpenAPI docs.",
+                [
+                    _item("FastAPI Service Architecture", "Modular routers, dependency injection, and Pydantic v2 schemas", 4000, 1.5, "critical", True),
+                    _item("Database & Migrations", "SQLAlchemy models, connection pooling, and versioned migrations", 3500, 1.5, "critical", True),
+                    _item("Auth & API Key Management", "JWT/RBAC or scoped hashed API keys", 3500, 1.5, "high", True),
+                    _item("OpenAPI / Swagger Documentation", "Complete endpoint specs, examples, and error schemas", 1500, 0.5, "high"),
+                ],
+                is_core=True,
+            ),
+            _group(
+                "api_reliability",
+                "Security, Async & Operations",
+                "Background jobs, webhooks, tests, and observability.",
+                [
+                    _item("Webhooks & Idempotency", "Signed outbound/inbound webhooks with replay safety", 3500, 1.5, "medium"),
+                    _item("Background Jobs & Caching", "Task queue hooks and Redis/in-memory cache layer", 4000, 2, "medium"),
+                    _item("Rate Limiting & Hardening", "Endpoint throttling, strict CORS, and secret hygiene", 2500, 1, "high"),
+                    _item("Automated Pytest Suite", "Unit, validation, integration, and security test coverage", 3000, 1.5, "high"),
+                ],
+            ),
+        ],
+    },
+    # 13. Custom Application (clean canvas for custom groups & features)
+    {
+        "slug": "custom-application",
+        "category": "Custom Application",
+        "name": "Custom Application",
+        "description": "Start from a flexible blank blueprint and define unlimited custom feature groups and modules.",
+        "icon": "puzzle",
+        "groups": [],
+    },
+]
+

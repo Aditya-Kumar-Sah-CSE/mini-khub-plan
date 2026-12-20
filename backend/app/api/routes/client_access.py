@@ -1,0 +1,330 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import desc
+from sqlalchemy.orm import Session
+
+from app.core.security import enforce_public_rate_limit
+from app.db.session import get_db
+from app.models.client_portal import ClientFeedback, ClientRequest, ProjectShareToken
+from app.models.feature import ProjectFeature
+from app.models.milestone import Milestone
+from app.models.payment import Invoice, Payment
+from app.models.task import Task
+from app.schemas.buildflow import (
+    ClientFeatureItemResponse,
+    ClientFeedbackCreate,
+    ClientFeedbackResponse,
+    ClientRequestCreate,
+    ClientRequestResponse,
+    ClientTaskItemResponse,
+    ClientWorkspaceResponse,
+    InvoiceResponse,
+    ShareTokenCreate,
+    ShareTokenCreatedResponse,
+    ShareTokenSummaryResponse,
+)
+from app.services.buildflow import (
+    compute_project_metrics,
+    create_project_share_token,
+    ensure_default_categories_and_settings,
+    get_project_or_404,
+    log_activity,
+    resolve_valid_share_token,
+    serialize_client_request,
+    serialize_invoice,
+    serialize_milestone,
+    serialize_payment,
+    serialize_share_token,
+    utcnow_naive,
+)
+
+router = APIRouter()
+
+
+@router.get("/projects/{project_id}/share-links", response_model=list[ShareTokenSummaryResponse])
+def list_project_share_links(project_id: int, db: Session = Depends(get_db)):
+    get_project_or_404(db, project_id)
+    tokens = (
+        db.query(ProjectShareToken)
+        .filter(ProjectShareToken.project_id == project_id)
+        .order_by(desc(ProjectShareToken.created_at))
+        .all()
+    )
+    return [serialize_share_token(t) for t in tokens]
+
+
+@router.post(
+    "/projects/{project_id}/share-links",
+    response_model=ShareTokenCreatedResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def generate_project_share_link(
+    project_id: int, payload: ShareTokenCreate, db: Session = Depends(get_db)
+):
+    project = get_project_or_404(db, project_id)
+    if not project.enable_progress_sharing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enable project progress sharing before generating client links.",
+        )
+    created = create_project_share_token(
+        db, project, label=payload.label, expires_in_days=payload.expires_in_days
+    )
+    db.commit()
+    return created
+
+
+@router.post("/share-links/{token_id}/revoke", response_model=ShareTokenSummaryResponse)
+def revoke_share_link(token_id: int, db: Session = Depends(get_db)):
+    tok = db.query(ProjectShareToken).filter(ProjectShareToken.id == token_id).first()
+    if tok is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Share link not found")
+
+    if tok.revoked_at is None:
+        tok.revoked_at = utcnow_naive()
+        log_activity(
+            db,
+            project_id=tok.project_id,
+            event_type="share_link",
+            title=f"Revoked client workspace link ({tok.token_prefix})",
+            entity_type="project_share_token",
+            entity_id=tok.id,
+        )
+        db.commit()
+        db.refresh(tok)
+    return serialize_share_token(tok)
+
+
+@router.get(
+    "/client/{token}",
+    response_model=ClientWorkspaceResponse,
+    dependencies=[Depends(enforce_public_rate_limit)],
+)
+def get_client_workspace(token: str, db: Session = Depends(get_db)):
+    token_row = resolve_valid_share_token(db, token)
+    project = token_row.project
+    dev_settings = ensure_default_categories_and_settings(db)
+    metrics = compute_project_metrics(db, project)
+
+    features = (
+        db.query(ProjectFeature)
+        .filter(
+            ProjectFeature.project_id == project.id,
+            ProjectFeature.status.notin_(["requested", "rejected"]),
+        )
+        .order_by(ProjectFeature.id)
+        .all()
+    )
+
+    visible_tasks: list[ClientTaskItemResponse] = []
+    if project.allow_client_task_visibility:
+        tasks = (
+            db.query(Task)
+            .filter(Task.project_id == project.id, Task.is_client_visible.is_(True))
+            .order_by(Task.id)
+            .all()
+        )
+        visible_tasks = [
+            ClientTaskItemResponse(
+                id=t.id,
+                title=t.title,
+                status=t.status,
+                priority=t.priority,
+                due_date=t.due_date,
+                feature_title=t.feature.title if t.feature else None,
+            )
+            for t in tasks
+        ]
+
+    milestones = (
+        db.query(Milestone)
+        .filter(Milestone.project_id == project.id)
+        .order_by(Milestone.sort_order, Milestone.id)
+        .all()
+    )
+
+    payments = []
+    invoices = []
+    if project.enable_payment_tracking:
+        payment_rows = (
+            db.query(Payment)
+            .filter(Payment.project_id == project.id)
+            .order_by(Payment.id)
+            .all()
+        )
+        payments = [serialize_payment(p) for p in payment_rows]
+        invoice_rows = (
+            db.query(Invoice)
+            .filter(Invoice.project_id == project.id)
+            .order_by(desc(Invoice.issued_at))
+            .all()
+        )
+        invoices = [serialize_invoice(inv) for inv in invoice_rows]
+
+    requests = (
+        db.query(ClientRequest)
+        .filter(ClientRequest.project_id == project.id)
+        .order_by(desc(ClientRequest.created_at))
+        .all()
+    )
+    feedback_items = (
+        db.query(ClientFeedback)
+        .filter(ClientFeedback.project_id == project.id)
+        .order_by(desc(ClientFeedback.created_at))
+        .all()
+    )
+
+    db.commit()
+
+    return ClientWorkspaceResponse(
+        project_id=project.id,
+        project_name=project.name,
+        category=project.category,
+        description=project.description,
+        status=project.status,
+        currency=project.currency,
+        start_date=project.start_date,
+        expected_delivery_date=project.expected_delivery_date,
+        client_name=project.client.name if project.client else "Client",
+        client_company=project.client.company if project.client else None,
+        developer_name=dev_settings.developer_name,
+        developer_role=dev_settings.developer_role,
+        studio_name=dev_settings.studio_name,
+        tech_stack=dict(project.tech_stack or {}),
+        progress_percent=metrics.progress_percent,
+        features_completed=metrics.features_completed,
+        features_total=metrics.features_total,
+        allow_client_requests=bool(project.allow_client_requests),
+        allow_client_task_visibility=bool(project.allow_client_task_visibility),
+        enable_payment_tracking=bool(project.enable_payment_tracking),
+        include_itemized_in_client_view=bool(project.include_itemized_in_client_view),
+        total_budget=metrics.total_budget if project.enable_payment_tracking else None,
+        amount_received=metrics.amount_received if project.enable_payment_tracking else None,
+        pending_amount=metrics.pending_amount + metrics.overdue_amount if project.enable_payment_tracking else None,
+        features=[
+            ClientFeatureItemResponse(
+                id=f.id,
+                title=f.title,
+                description=f.description,
+                category_name=f.category.name if f.category else None,
+                status=f.status,
+                priority=f.priority,
+                price=float(f.price or 0) if project.include_itemized_in_client_view else None,
+                target_date=f.target_date,
+            )
+            for f in features
+        ],
+        visible_tasks=visible_tasks,
+        milestones=[serialize_milestone(m) for m in milestones],
+        payments=payments,
+        invoices=invoices,
+        client_requests=[serialize_client_request(r) for r in requests],
+        feedback_items=[ClientFeedbackResponse.model_validate(fb) for fb in feedback_items],
+    )
+
+
+@router.post(
+    "/client/{token}/requests",
+    response_model=ClientRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_public_rate_limit)],
+)
+def submit_client_feature_request(
+    token: str, payload: ClientRequestCreate, db: Session = Depends(get_db)
+):
+    token_row = resolve_valid_share_token(db, token)
+    project = token_row.project
+    if not project.allow_client_requests:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Client feature requests are disabled for this project.",
+        )
+
+    req = ClientRequest(
+        project_id=project.id,
+        title=payload.title.strip(),
+        description=payload.description,
+        priority=payload.priority,
+        suggested_deadline=payload.suggested_deadline,
+        status="requested",
+    )
+    db.add(req)
+    db.flush()
+
+    log_activity(
+        db,
+        project_id=project.id,
+        event_type="client_request",
+        title=f"Client requested feature: {req.title}",
+        description=f"Priority: {req.priority}",
+        actor=project.client.name if project.client else "Client",
+        entity_type="client_request",
+        entity_id=req.id,
+    )
+    db.commit()
+    db.refresh(req)
+    return serialize_client_request(req)
+
+
+@router.post(
+    "/client/{token}/feedback",
+    response_model=ClientFeedbackResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_public_rate_limit)],
+)
+def submit_client_feedback(
+    token: str, payload: ClientFeedbackCreate, db: Session = Depends(get_db)
+):
+    token_row = resolve_valid_share_token(db, token)
+    project = token_row.project
+
+    fb = ClientFeedback(
+        project_id=project.id,
+        author_name=payload.author_name or (project.client.name if project.client else "Client"),
+        rating=payload.rating,
+        category=payload.category,
+        message=payload.message.strip(),
+        created_at=utcnow_naive(),
+    )
+    db.add(fb)
+    db.flush()
+
+    log_activity(
+        db,
+        project_id=project.id,
+        event_type="feedback",
+        title=f"Client feedback submitted ({fb.category})",
+        description=fb.message[:140],
+        actor=fb.author_name or "Client",
+        entity_type="client_feedback",
+        entity_id=fb.id,
+    )
+    db.commit()
+    db.refresh(fb)
+    return ClientFeedbackResponse.model_validate(fb)
+
+
+@router.get(
+    "/client/{token}/invoices/{invoice_id}",
+    response_model=InvoiceResponse,
+    dependencies=[Depends(enforce_public_rate_limit)],
+)
+def get_client_scoped_invoice(
+    token: str, invoice_id: int, db: Session = Depends(get_db)
+):
+    token_row = resolve_valid_share_token(db, token)
+    project = token_row.project
+    if not project.enable_payment_tracking:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Payment tracking is disabled for this project.",
+        )
+
+    inv = (
+        db.query(Invoice)
+        .filter(Invoice.id == invoice_id, Invoice.project_id == project.id)
+        .first()
+    )
+    if inv is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found")
+    return serialize_invoice(inv)
+
