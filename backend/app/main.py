@@ -26,6 +26,11 @@ app.add_middleware(
 )
 
 
+@app.get("/")
+def root_status():
+    return {"status": "ok", "service": "BuildFlow API", "docs": "/docs"}
+
+
 @app.get("/health")
 def health_check():
     return {"status": "ok"}

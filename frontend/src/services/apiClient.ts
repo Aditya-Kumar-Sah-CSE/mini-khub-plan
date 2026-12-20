@@ -22,8 +22,14 @@ import type {
 } from '../types/buildflow';
 import type { Task, TaskListResponse, TaskPriority, TaskStatus } from '../types/task';
 
-export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
+export function normalizeApiBaseUrl(raw?: string): string {
+  const trimmed = (raw ?? '').trim().replace(/\/+$/, '');
+  if (!trimmed) return 'http://localhost:8000/api/v1';
+  if (trimmed.endsWith('/api/v1')) return trimmed;
+  return `${trimmed}/api/v1`;
+}
+
+export const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
@@ -31,7 +37,10 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const fullUrl = `${API_BASE_URL}${normalizedPath}`;
+
+  const response = await fetch(fullUrl, {
     ...init,
     headers,
   });
@@ -45,6 +54,9 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       }
     } catch {
       // Fallback to HTTP status message
+    }
+    if (response.status === 404 && message === 'Not Found') {
+      message = `Not Found (${fullUrl})`;
     }
     throw new Error(message);
   }

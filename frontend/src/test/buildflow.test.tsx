@@ -9,7 +9,7 @@ import { FeaturesPage } from '../pages/FeaturesPage';
 import { PaymentsPage } from '../pages/PaymentsPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { TasksPage } from '../pages/TasksPage';
-import { apiClient } from '../services/apiClient';
+import { apiClient, normalizeApiBaseUrl } from '../services/apiClient';
 import type {
   ClientWorkspaceData,
   DashboardData,
@@ -654,6 +654,13 @@ describe('BuildFlow Component & API Integration Tests', () => {
     const [calledUrl, init] = fetchSpy.mock.calls[0];
     expect(String(calledUrl)).toContain('/tasks?status=todo&search=API');
     expect((init?.headers as Headers).has('Content-Type')).toBe(false);
+
+    // normalizeApiBaseUrl protects production builds from missing /api/v1 or trailing slashes
+    expect(normalizeApiBaseUrl('https://api.example.com')).toBe('https://api.example.com/api/v1');
+    expect(normalizeApiBaseUrl('https://api.example.com/')).toBe('https://api.example.com/api/v1');
+    expect(normalizeApiBaseUrl('https://api.example.com/api/v1/')).toBe('https://api.example.com/api/v1');
+    expect(normalizeApiBaseUrl('https://api.example.com/api/v1')).toBe('https://api.example.com/api/v1');
+    expect(normalizeApiBaseUrl('')).toBe('http://localhost:8000/api/v1');
   });
 });
 

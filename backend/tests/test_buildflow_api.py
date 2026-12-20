@@ -81,6 +81,7 @@ def _create_sample_project(client, name: str = "NovaMart E-Commerce") -> dict:
 
 
 def test_health_and_legacy_tasks_crud(client):
+    assert client.get("/").json()["status"] == "ok"
     assert client.get("/health").json() == {"status": "ok"}
 
     create_resp = client.post("/api/v1/tasks", json={"title": "Legacy Task"})
