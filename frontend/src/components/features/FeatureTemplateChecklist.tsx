@@ -358,7 +358,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
 
   return (
     <div className="flex flex-col">
-      <div className="p-gutter-lg sm:p-gutter-xl flex flex-col gap-gutter-md">
+      <div className="p-gutter-md sm:p-gutter-xl flex flex-col gap-gutter-md">
       {error && (
         <div
           role="alert"
@@ -499,7 +499,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
                 key={grp.localId}
                 className="shrink-0 border border-outline-variant rounded-lg bg-surface-container-lowest overflow-hidden"
               >
-                <div className="px-gutter-md py-gutter-sm bg-surface-container-low/60 flex items-center justify-between gap-gutter-sm">
+                <div className="px-gutter-sm sm:px-gutter-md py-gutter-sm bg-surface-container-low/60 flex flex-wrap sm:flex-nowrap items-center justify-between gap-gutter-sm">
                   <div className="flex items-center gap-gutter-sm min-w-0">
                     <input
                       type="checkbox"
@@ -557,7 +557,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
                       return (
                         <div
                           key={item.localId}
-                          className={`p-gutter-md flex items-start justify-between gap-gutter-md ${
+                          className={`p-gutter-sm sm:p-gutter-md flex flex-col sm:flex-row sm:items-start justify-between gap-gutter-sm sm:gap-gutter-md ${
                             item.alreadyAdded
                               ? 'bg-surface/80 opacity-70'
                               : item.selected
@@ -614,7 +614,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
                             </div>
                           </label>
 
-                          <div className="flex flex-col items-end gap-1 shrink-0 tabular-nums">
+                          <div className="flex flex-col items-start sm:items-end gap-1 pl-6 sm:pl-0 w-full sm:w-auto shrink-0 tabular-nums">
                             {item.alreadyAdded ? (
                               <span className="font-title text-title-sm text-on-surface-variant">
                                 {formatCurrency(item.defaultPrice, currency)}
@@ -709,7 +709,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
       </div>
 
       {/* Sticky Action Bar */}
-      <div className="sticky bottom-0 z-10 px-gutter-lg sm:px-gutter-xl py-gutter-md bg-surface flex flex-wrap items-center justify-between gap-gutter-md border-t border-outline-variant">
+      <div className="sticky bottom-0 z-10 px-gutter-md sm:px-gutter-xl py-gutter-md bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm sm:gap-gutter-md border-t border-outline-variant">
         <label className="inline-flex items-center gap-gutter-sm text-body-sm text-on-surface cursor-pointer">
           <input
             type="checkbox"
@@ -720,11 +720,11 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
           <span>Add selected amount to project budget</span>
         </label>
 
-        <div className="flex items-center gap-gutter-sm">
+        <div className="flex items-center gap-gutter-sm w-full sm:w-auto">
           <button
             type="button"
             onClick={onClose}
-            className="px-gutter-lg py-gutter-sm rounded border border-outline-variant bg-surface-container-lowest font-label text-label-md"
+            className="flex-1 sm:flex-none px-gutter-lg py-gutter-sm rounded border border-outline-variant bg-surface-container-lowest font-label text-label-md"
           >
             Cancel
           </button>
@@ -732,7 +732,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
             type="button"
             disabled={submitting || selectedItems.length === 0}
             onClick={handleSubmit}
-            className="inline-flex items-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container disabled:opacity-50 tabular-nums"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container disabled:opacity-50 tabular-nums"
           >
             <Check className="w-4 h-4" aria-hidden="true" />
             <span>

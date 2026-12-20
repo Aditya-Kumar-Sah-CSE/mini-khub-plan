@@ -105,12 +105,12 @@ export const ClientWorkspacePage: React.FC = () => {
   return (
     <div className="min-h-screen flex flex-col bg-surface text-on-surface">
       {/* Minimal Header (No Login Required) */}
-      <header className="h-14 bg-surface-container-lowest border-b border-outline-variant px-gutter-lg lg:px-section flex items-center justify-between gap-gutter-lg sticky top-0 z-20">
-        <div className="flex items-center gap-gutter-md">
-          <span className="w-7 h-7 rounded bg-primary text-on-primary flex items-center justify-center">
+      <header className="h-14 bg-surface-container-lowest border-b border-outline-variant px-gutter-md sm:px-gutter-lg lg:px-section flex items-center justify-between gap-gutter-sm sm:gap-gutter-lg sticky top-0 z-20">
+        <div className="flex items-center gap-gutter-sm sm:gap-gutter-md min-w-0">
+          <span className="w-7 h-7 rounded bg-primary text-on-primary flex items-center justify-center shrink-0">
             <Layers className="w-4 h-4" aria-hidden="true" />
           </span>
-          <span className="font-headline text-title-lg text-on-surface">BuildFlow</span>
+          <span className="font-headline text-title-md sm:text-title-lg text-on-surface truncate">BuildFlow</span>
           <span className="hidden sm:inline-flex items-center gap-1.5 px-gutter-sm py-0.5 rounded bg-surface-container text-secondary font-label text-label-sm">
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
             Private Client Workspace
@@ -133,7 +133,7 @@ export const ClientWorkspacePage: React.FC = () => {
         </div>
       </header>
 
-      <main className="flex-1 py-gutter-xl px-gutter-lg max-w-5xl w-full mx-auto flex flex-col gap-gutter-xl">
+      <main className="flex-1 py-gutter-lg sm:py-gutter-xl px-gutter-md sm:px-gutter-lg max-w-5xl w-full mx-auto flex flex-col gap-gutter-lg sm:gap-gutter-xl overflow-x-clip">
         <ToastBanner message={toast} onDismiss={() => setToast(null)} />
 
         {loading ? (
@@ -143,7 +143,7 @@ export const ClientWorkspacePage: React.FC = () => {
         ) : (
           <>
             {/* SECTION 1: Overall Development Progress */}
-            <section className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-lg sm:p-gutter-xl shadow-sm flex flex-col gap-gutter-md">
+            <section className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-md sm:p-gutter-xl shadow-sm flex flex-col gap-gutter-md">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm">
                 <div>
                   <h1 className="font-headline text-headline-md text-on-surface">
@@ -157,7 +157,7 @@ export const ClientWorkspacePage: React.FC = () => {
               </div>
 
               <div className="pt-gutter-md border-t border-outline-variant flex flex-col gap-gutter-sm">
-                <div className="flex items-center justify-between gap-gutter-md">
+                <div className="flex flex-wrap items-center justify-between gap-gutter-xs sm:gap-gutter-md">
                   <span className="font-title text-title-sm text-on-surface">
                     Overall Development Progress ({data.features_completed} / {data.features_total} features)
                   </span>
@@ -228,7 +228,7 @@ export const ClientWorkspacePage: React.FC = () => {
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-gutter-lg shrink-0">
+                      <div className="flex items-center justify-between sm:justify-end gap-gutter-md w-full sm:w-auto pl-7 sm:pl-0 shrink-0">
                         {data.include_itemized_in_client_view && feat.price != null && (
                           <span className="font-title text-title-sm text-on-surface tabular-nums">
                             {formatCurrency(feat.price, data.currency)}
@@ -246,21 +246,21 @@ export const ClientWorkspacePage: React.FC = () => {
             <div
               role="tablist"
               aria-label="Client portal sections"
-              className="grid grid-cols-2 gap-gutter-md"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm sm:gap-gutter-md"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'idea'}
                 onClick={() => selectTab('idea')}
-                className={`p-gutter-lg rounded-lg border text-left transition-colors flex items-center gap-gutter-md ${
+                className={`p-gutter-md sm:p-gutter-lg rounded-lg border text-left transition-colors flex items-center gap-gutter-md ${
                   activeTab === 'idea'
                     ? 'bg-primary text-on-primary border-primary shadow-sm'
                     : 'bg-surface-container-lowest text-on-surface border-outline-variant hover:bg-surface-container-low'
                 }`}
               >
                 <Lightbulb className="w-5 h-5 shrink-0" aria-hidden="true" />
-                <div>
+                <div className="min-w-0">
                   <span className="block font-headline text-title-md">IDEA</span>
                   <span
                     className={`block text-body-sm ${
@@ -277,14 +277,14 @@ export const ClientWorkspacePage: React.FC = () => {
                 role="tab"
                 aria-selected={activeTab === 'features'}
                 onClick={() => selectTab('features')}
-                className={`p-gutter-lg rounded-lg border text-left transition-colors flex items-center gap-gutter-md ${
+                className={`p-gutter-md sm:p-gutter-lg rounded-lg border text-left transition-colors flex items-center gap-gutter-md ${
                   activeTab === 'features'
                     ? 'bg-primary text-on-primary border-primary shadow-sm'
                     : 'bg-surface-container-lowest text-on-surface border-outline-variant hover:bg-surface-container-low'
                 }`}
               >
                 <Sparkles className="w-5 h-5 shrink-0" aria-hidden="true" />
-                <div>
+                <div className="min-w-0">
                   <span className="block font-headline text-title-md">FEATURES</span>
                   <span
                     className={`block text-body-sm ${

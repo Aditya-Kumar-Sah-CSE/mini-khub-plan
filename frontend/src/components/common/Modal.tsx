@@ -43,12 +43,12 @@ export const Modal: React.FC<ModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 bg-primary/35 flex items-center justify-center p-gutter-md sm:p-gutter-xl overflow-y-auto"
+      className="fixed inset-0 z-50 bg-primary/35 flex items-center justify-center p-2 sm:p-gutter-xl overflow-y-auto"
     >
       <div
-        className={`w-full ${maxWidthClass} bg-surface-container-lowest border border-outline-variant rounded-xl shadow-lg overflow-hidden my-auto max-h-[92vh] flex flex-col`}
+        className={`w-full ${maxWidthClass} bg-surface-container-lowest border border-outline-variant rounded-xl shadow-lg overflow-hidden my-auto max-h-[94vh] sm:max-h-[92vh] flex flex-col`}
       >
-        <header className="px-gutter-lg sm:px-gutter-xl py-gutter-lg border-b border-outline-variant flex items-center justify-between gap-gutter-md bg-surface-container-lowest shrink-0">
+        <header className="px-gutter-md sm:px-gutter-xl py-gutter-md sm:py-gutter-lg border-b border-outline-variant flex items-center justify-between gap-gutter-sm sm:gap-gutter-md bg-surface-container-lowest shrink-0">
           <div className="flex items-center gap-gutter-md min-w-0">
             {headerIcon && (
               <span className="w-9 h-9 rounded bg-primary text-on-primary flex items-center justify-center shrink-0">
@@ -77,7 +77,7 @@ export const Modal: React.FC<ModalProps> = ({
         <div className="overflow-y-auto flex-1">{children}</div>
 
         {footer && (
-          <footer className="px-gutter-lg sm:px-gutter-xl py-gutter-md border-t border-outline-variant bg-surface shrink-0">
+          <footer className="px-gutter-md sm:px-gutter-xl py-gutter-sm sm:py-gutter-md border-t border-outline-variant bg-surface shrink-0">
             {footer}
           </footer>
         )}

@@ -656,7 +656,7 @@ export const ProjectOverviewPage: React.FC = () => {
               aria-modal="true"
               aria-label={previewIdeaImage.title}
               onClick={() => setPreviewIdeaImage(null)}
-              className="fixed inset-0 z-50 bg-primary/80 flex items-center justify-center p-gutter-lg"
+              className="fixed inset-0 z-50 bg-primary/80 flex items-center justify-center p-2 sm:p-gutter-lg"
             >
               <div
                 onClick={(e) => e.stopPropagation()}

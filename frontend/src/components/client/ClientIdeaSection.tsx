@@ -283,7 +283,7 @@ export const ClientIdeaSection: React.FC<ClientIdeaSectionProps> = ({
   return (
     <section
       aria-label="Project Idea"
-      className="bg-surface-container-lowest border border-outline-variant rounded-lg shadow-sm p-gutter-lg sm:p-gutter-xl flex flex-col gap-gutter-xl"
+      className="bg-surface-container-lowest border border-outline-variant rounded-lg shadow-sm p-gutter-md sm:p-gutter-xl flex flex-col gap-gutter-lg sm:gap-gutter-xl"
     >
       <header className="flex flex-wrap items-center justify-between gap-gutter-md border-b border-outline-variant pb-gutter-md">
         <div>
@@ -773,7 +773,7 @@ export const ClientIdeaSection: React.FC<ClientIdeaSectionProps> = ({
           type="button"
           disabled={saving}
           onClick={handleSaveChanges}
-          className="inline-flex items-center gap-gutter-sm px-gutter-xl py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container disabled:opacity-50"
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container disabled:opacity-50"
         >
           <Save className="w-4 h-4" aria-hidden="true" />
           <span>{saving ? 'Saving...' : 'Save Changes'}</span>
@@ -787,7 +787,7 @@ export const ClientIdeaSection: React.FC<ClientIdeaSectionProps> = ({
           aria-modal="true"
           aria-label={previewImage.title}
           onClick={() => setPreviewImage(null)}
-          className="fixed inset-0 z-50 bg-primary/80 flex items-center justify-center p-gutter-lg"
+          className="fixed inset-0 z-50 bg-primary/80 flex items-center justify-center p-2 sm:p-gutter-lg"
         >
           <div
             onClick={(e) => e.stopPropagation()}

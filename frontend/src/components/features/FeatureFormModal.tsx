@@ -417,14 +417,14 @@ const FeatureModalBody: React.FC<Omit<FeatureFormModalProps, 'isOpen'>> = ({
       <div
         role="tablist"
         aria-label="Add feature mode"
-        className="px-gutter-xl pt-gutter-md border-b border-outline-variant bg-surface-container-low/40 flex items-center gap-gutter-sm"
+        className="px-gutter-md sm:px-gutter-xl pt-gutter-md border-b border-outline-variant bg-surface-container-low/40 flex items-center gap-gutter-sm overflow-x-auto"
       >
         <button
           type="button"
           role="tab"
           aria-selected={mode === 'checklist'}
           onClick={() => setMode('checklist')}
-          className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm border-b-2 font-label text-label-md transition-colors ${
+          className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm border-b-2 font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
             mode === 'checklist'
               ? 'border-secondary text-secondary'
               : 'border-transparent text-on-surface-variant hover:text-on-surface'
@@ -438,7 +438,7 @@ const FeatureModalBody: React.FC<Omit<FeatureFormModalProps, 'isOpen'>> = ({
           role="tab"
           aria-selected={mode === 'single'}
           onClick={() => setMode('single')}
-          className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm border-b-2 font-label text-label-md transition-colors ${
+          className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm border-b-2 font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
             mode === 'single'
               ? 'border-secondary text-secondary'
               : 'border-transparent text-on-surface-variant hover:text-on-surface'

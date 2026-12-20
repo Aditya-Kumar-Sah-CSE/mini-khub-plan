@@ -1214,7 +1214,7 @@ const CreateProjectModalInner: React.FC<{
                       key={grp.localId}
                       className="shrink-0 border border-outline-variant rounded-lg bg-surface-container-lowest overflow-hidden"
                     >
-                      <div className="px-gutter-md py-gutter-sm bg-surface-container-low/60 flex items-center justify-between gap-gutter-sm">
+                      <div className="px-gutter-sm sm:px-gutter-md py-gutter-sm bg-surface-container-low/60 flex flex-wrap sm:flex-nowrap items-center justify-between gap-gutter-sm">
                         <div className="flex items-center gap-gutter-sm min-w-0">
                           <input
                             type="checkbox"
@@ -1293,7 +1293,7 @@ const CreateProjectModalInner: React.FC<{
                                       : 'bg-surface/60 opacity-75'
                                   }`}
                                 >
-                                  <div className="flex items-start justify-between gap-gutter-md">
+                                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-gutter-sm sm:gap-gutter-md">
                                     <label className="flex items-start gap-gutter-sm min-w-0 flex-1 cursor-pointer">
                                       <input
                                         type="checkbox"
@@ -1334,7 +1334,7 @@ const CreateProjectModalInner: React.FC<{
                                     </label>
 
                                     {/* Price & Edit Controls */}
-                                    <div className="flex flex-col items-end gap-1 shrink-0 tabular-nums">
+                                    <div className="flex flex-col items-start sm:items-end gap-1 pl-6 sm:pl-0 w-full sm:w-auto shrink-0 tabular-nums">
                                       <div className="flex items-center gap-gutter-xs">
                                         {showInlineInput ? (
                                           <>

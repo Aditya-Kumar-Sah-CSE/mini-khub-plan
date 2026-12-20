@@ -221,7 +221,7 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
             )}
           </div>
 
-          <div className="p-gutter-lg sm:p-gutter-xl flex flex-col gap-gutter-sm">
+          <div className="p-gutter-md sm:p-gutter-xl flex flex-col gap-gutter-sm">
             {catalogGroups.map((group) => {
               const term = catalogSearch.trim().toLowerCase();
               const visibleItems = term
@@ -259,7 +259,7 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
                   key={group.slug}
                   className="shrink-0 border border-outline-variant rounded-lg bg-surface-container-lowest overflow-hidden"
                 >
-                  <div className="px-gutter-md py-gutter-sm bg-surface-container-low/60 flex items-center justify-between gap-gutter-sm">
+                  <div className="px-gutter-sm sm:px-gutter-md py-gutter-sm bg-surface-container-low/60 flex flex-wrap sm:flex-nowrap items-center justify-between gap-gutter-sm">
                     <div className="flex items-center gap-gutter-sm min-w-0">
                       {allowRequests && (
                         <input
@@ -370,7 +370,7 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
                               </div>
                             </label>
 
-                            <div className="flex items-center gap-gutter-md shrink-0 tabular-nums">
+                            <div className="flex items-center justify-between sm:justify-end gap-gutter-md w-full sm:w-auto pl-6 sm:pl-0 shrink-0 tabular-nums">
                               {showPrices &&
                                 item.default_price !== null &&
                                 item.default_price !== undefined && (
@@ -400,8 +400,8 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
 
           {/* Sticky Selection Summary Bar */}
           {allowRequests && (
-            <div className="sticky bottom-0 z-10 px-gutter-lg sm:px-gutter-xl py-gutter-md border-t border-outline-variant bg-surface-container-lowest flex flex-wrap items-center justify-between gap-gutter-md">
-              <div className="flex flex-wrap items-center gap-gutter-lg tabular-nums">
+            <div className="sticky bottom-0 z-10 px-gutter-md sm:px-gutter-xl py-gutter-md border-t border-outline-variant bg-surface-container-lowest flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm sm:gap-gutter-md">
+              <div className="flex flex-wrap items-center justify-between sm:justify-start gap-gutter-md sm:gap-gutter-lg tabular-nums w-full sm:w-auto">
                 <span className="text-body-sm text-on-surface">
                   Selected Features: <strong>{selectedItems.length}</strong>
                 </span>
@@ -422,7 +422,7 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
                   setError(null);
                   setConfirmOpen(true);
                 }}
-                className="inline-flex items-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container disabled:opacity-50"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container disabled:opacity-50"
               >
                 <Check className="w-4 h-4" aria-hidden="true" />
                 Submit Selected Features
@@ -468,17 +468,17 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
         subtitle={`Review ${selectedItems.length} selected feature${selectedItems.length !== 1 ? 's' : ''} before submitting for developer approval.`}
         onClose={() => setConfirmOpen(false)}
         footer={
-          <div className="flex items-center justify-between gap-gutter-md flex-wrap">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm sm:gap-gutter-md">
             <span className="font-title text-title-sm text-on-surface tabular-nums">
               {selectedItems.length} Selected
               {showPrices ? ` · Total ${formatCurrency(selectedTotal, currency)}` : ''}
             </span>
-            <div className="flex items-center gap-gutter-sm">
+            <div className="flex items-center gap-gutter-sm w-full sm:w-auto">
               <button
                 type="button"
                 disabled={submitting}
                 onClick={() => setConfirmOpen(false)}
-                className="px-gutter-lg py-gutter-sm rounded border border-outline-variant bg-surface-container-lowest font-label text-label-md"
+                className="flex-1 sm:flex-none px-gutter-lg py-gutter-sm rounded border border-outline-variant bg-surface-container-lowest font-label text-label-md"
               >
                 Cancel
               </button>
@@ -486,7 +486,7 @@ export const ClientFeaturesSection: React.FC<ClientFeaturesSectionProps> = ({
                 type="button"
                 disabled={submitting}
                 onClick={handleConfirmBatchSubmit}
-                className="px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container disabled:opacity-50"
+                className="flex-1 sm:flex-none px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container disabled:opacity-50"
               >
                 {submitting ? 'Submitting...' : 'Confirm & Submit'}
               </button>
