@@ -1,7 +1,7 @@
 from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.db.session import get_db
 from app.models.feature import ProjectFeature
@@ -68,9 +68,11 @@ def list_tasks(
     search: Optional[str] = Query(None, description="Case-insensitive search by title"),
     project_id: Optional[int] = Query(None, description="Filter by project ID"),
     feature_id: Optional[int] = Query(None, description="Filter by feature ID"),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Task)
+    query = db.query(Task).options(joinedload(Task.project), joinedload(Task.feature))
 
     if status_filter is not None:
         query = query.filter(Task.status == status_filter)
@@ -83,9 +85,18 @@ def list_tasks(
     if search:
         query = query.filter(Task.title.ilike(f"%{search.strip()}%"))
 
-    tasks = query.order_by(desc(Task.created_at), desc(Task.id)).all()
+    ordered = query.order_by(desc(Task.created_at), desc(Task.id))
+    if offset:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        total = query.count()
+        ordered = ordered.limit(limit)
+        tasks = ordered.all()
+    else:
+        tasks = ordered.all()
+        total = len(tasks) if offset == 0 else query.count()
     items = [_serialize_task(task) for task in tasks]
-    return TaskListResponse(items=items, total=len(items))
+    return TaskListResponse(items=items, total=total)
 
 
 @router.post("", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)

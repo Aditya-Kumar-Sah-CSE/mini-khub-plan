@@ -31,41 +31,109 @@ export function normalizeApiBaseUrl(raw?: string): string {
 
 export const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
+// Lightweight in-flight deduplication + TTL response cache (zero external deps).
+// Prevents duplicate concurrent GET calls (e.g. WorkspaceShell + DashboardPage) and
+// makes repeat route visits instant until TTL expires or any mutation runs.
+interface CacheEntry {
+  expiresAt: number;
+  data: unknown;
+}
+
+const inFlightRequests = new Map<string, Promise<unknown>>();
+const responseCache = new Map<string, CacheEntry>();
+
+export function invalidateApiCache(prefix?: string): void {
+  if (!prefix) {
+    responseCache.clear();
+    return;
+  }
+  const fullPrefix = `${API_BASE_URL}${prefix.startsWith('/') ? prefix : `/${prefix}`}`;
+  for (const key of responseCache.keys()) {
+    if (key.startsWith(fullPrefix)) {
+      responseCache.delete(key);
+    }
+  }
+}
+
+function getCacheTtlMs(path: string): number {
+  if (import.meta.env.MODE === 'test') return 0;
+  if (path.startsWith('/client/')) return 0; // Never cache private client tokens across reloads
+  if (path.startsWith('/templates')) return 5 * 60 * 1000; // 5 min (static catalog)
+  if (path.startsWith('/feature-categories')) return 5 * 60 * 1000;
+  if (path.startsWith('/settings')) return 60 * 1000; // 1 min
+  return 15 * 1000; // 15s for dashboard/lists; invalidated immediately on any mutation
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const isGet = method === 'GET';
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const fullUrl = `${API_BASE_URL}${normalizedPath}`;
+  const ttlMs = isGet ? getCacheTtlMs(normalizedPath) : 0;
+
+  if (isGet && !init?.signal && ttlMs > 0) {
+    const cached = responseCache.get(fullUrl);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data as T;
+    }
+    const existing = inFlightRequests.get(fullUrl);
+    if (existing) {
+      return existing as Promise<T>;
+    }
+  }
+
   const headers = new Headers(init?.headers);
   if (init?.body !== undefined && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const fullUrl = `${API_BASE_URL}${normalizedPath}`;
+  const runFetch = async (): Promise<T> => {
+    const response = await fetch(fullUrl, {
+      ...init,
+      headers,
+    });
 
-  const response = await fetch(fullUrl, {
-    ...init,
-    headers,
-  });
-
-  if (!response.ok) {
-    let message = `Request failed (${response.status})`;
-    try {
-      const data = await response.json();
-      if (data?.detail) {
-        message = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+    if (!response.ok) {
+      let message = `Request failed (${response.status})`;
+      try {
+        const data = await response.json();
+        if (data?.detail) {
+          message = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+        }
+      } catch {
+        // Fallback to HTTP status message
       }
-    } catch {
-      // Fallback to HTTP status message
+      if (response.status === 404 && message === 'Not Found') {
+        message = `Not Found (${fullUrl})`;
+      }
+      throw new Error(message);
     }
-    if (response.status === 404 && message === 'Not Found') {
-      message = `Not Found (${fullUrl})`;
+
+    if (!isGet) {
+      // Any mutation invalidates cached GET responses so UI always reflects fresh data
+      responseCache.clear();
     }
-    throw new Error(message);
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    const json = (await response.json()) as T;
+    if (isGet && ttlMs > 0) {
+      responseCache.set(fullUrl, { expiresAt: Date.now() + ttlMs, data: json });
+    }
+    return json;
+  };
+
+  if (isGet && !init?.signal) {
+    const promise = runFetch().finally(() => {
+      inFlightRequests.delete(fullUrl);
+    });
+    inFlightRequests.set(fullUrl, promise);
+    return promise;
   }
 
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  return response.json() as Promise<T>;
+  return runFetch();
 }
 
 export interface CreateProjectPayload {

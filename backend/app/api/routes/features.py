@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.db.session import get_db
 from app.models.client_portal import ClientRequest
@@ -45,9 +45,14 @@ def list_features(
     category: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None, alias="status"),
     search: Optional[str] = Query(None),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
-    query = db.query(ProjectFeature)
+    query = db.query(ProjectFeature).options(
+        joinedload(ProjectFeature.project),
+        joinedload(ProjectFeature.category),
+    )
     if project_id is not None:
         query = query.filter(ProjectFeature.project_id == project_id)
     if category and category != "all":
@@ -57,7 +62,12 @@ def list_features(
     if search and search.strip():
         query = query.filter(ProjectFeature.title.ilike(f"%{search.strip()}%"))
 
-    rows = query.order_by(ProjectFeature.id).all()
+    ordered = query.order_by(ProjectFeature.id)
+    if offset:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    rows = ordered.all()
     return [serialize_feature(f) for f in rows]
 
 

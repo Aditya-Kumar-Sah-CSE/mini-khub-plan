@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.db.session import get_db
 from app.models.activity import ActivityLog
@@ -28,17 +28,16 @@ from app.schemas.buildflow import (
     ProjectUpdate,
 )
 from app.services.buildflow import (
+    build_project_summaries_batch,
     create_project_share_token,
     ensure_default_categories_and_settings,
     get_category_by_slug,
     get_project_or_404,
-    is_token_active,
     log_activity,
     log_pricing_change,
     serialize_activity,
     serialize_milestone,
     serialize_project_detail,
-    serialize_project_summary,
     utcnow_naive,
 )
 
@@ -47,10 +46,14 @@ router = APIRouter()
 
 @router.get("/dashboard", response_model=DashboardResponse)
 def get_dashboard(db: Session = Depends(get_db)):
-    ensure_default_categories_and_settings(db)
-    projects = db.query(Project).order_by(desc(Project.updated_at), desc(Project.id)).all()
-    summaries = [serialize_project_summary(db, p) for p in projects if p.status != "archived"]
-    all_summaries = [serialize_project_summary(db, p) for p in projects]
+    projects = (
+        db.query(Project)
+        .options(joinedload(Project.client))
+        .order_by(desc(Project.updated_at), desc(Project.id))
+        .all()
+    )
+    all_summaries, active_tokens = build_project_summaries_batch(db, projects)
+    summaries = [s for s in all_summaries if s.status != "archived"]
 
     total_revenue = sum(s.amount_received for s in all_summaries)
     pending_payments = sum(s.pending_amount for s in all_summaries)
@@ -58,17 +61,13 @@ def get_dashboard(db: Session = Depends(get_db)):
     active_projects = sum(
         1 for p in projects if p.status in ("active", "in_progress", "review")
     )
+    pending_requests = sum(s.pending_requests_count for s in all_summaries)
     pending_tasks_count = (
-        db.query(Task).filter(Task.status != TaskStatus.DONE.value).count()
-    )
-    pending_requests = (
-        db.query(ClientRequest).filter(ClientRequest.status == "requested").count()
-    )
-    active_tokens = sum(
-        1 for t in db.query(ProjectShareToken).all() if is_token_active(t)
+        db.query(Task.id).filter(Task.status != TaskStatus.DONE.value).count()
     )
     recent_logs = (
         db.query(ActivityLog)
+        .options(joinedload(ActivityLog.project))
         .order_by(desc(ActivityLog.created_at), desc(ActivityLog.id))
         .limit(12)
         .all()
@@ -108,9 +107,11 @@ def list_projects(
     status_filter: Optional[str] = Query(None, alias="status"),
     search: Optional[str] = Query(None),
     include_archived: bool = Query(False),
+    limit: Optional[int] = Query(None, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Project)
+    query = db.query(Project).options(joinedload(Project.client))
     if status_filter and status_filter != "all":
         query = query.filter(Project.status == status_filter)
     elif not include_archived:
@@ -122,9 +123,18 @@ def list_projects(
             Project.name.ilike(term) | Client.name.ilike(term) | Project.category.ilike(term)
         )
 
-    projects = query.order_by(desc(Project.updated_at), desc(Project.id)).all()
-    items = [serialize_project_summary(db, p) for p in projects]
-    return ProjectListResponse(items=items, total=len(items))
+    ordered = query.order_by(desc(Project.updated_at), desc(Project.id))
+    if offset:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        total = query.count()
+        ordered = ordered.limit(limit)
+        projects = ordered.all()
+    else:
+        projects = ordered.all()
+        total = len(projects) if offset == 0 else query.count()
+    items, _ = build_project_summaries_batch(db, projects)
+    return ProjectListResponse(items=items, total=total)
 
 
 @router.post("/projects", response_model=ProjectDetailResponse, status_code=status.HTTP_201_CREATED)

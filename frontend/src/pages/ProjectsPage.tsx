@@ -1,14 +1,23 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Archive, ExternalLink, Plus, RotateCcw, Share2 } from 'lucide-react';
 import { EmptyState, ErrorBanner, LoadingSkeleton, ToastBanner } from '../components/common/FeedbackStates';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { WorkspaceShell } from '../components/layout/WorkspaceShell';
-import { CreateProjectModal } from '../components/projects/CreateProjectModal';
-import { ShareClientModal } from '../components/projects/ShareClientModal';
 import { apiClient } from '../services/apiClient';
 import type { ProjectDetail, ProjectSummary } from '../types/buildflow';
 import { extractErrorMessage, formatCurrency, formatShortDate } from '../utils/format';
+
+const CreateProjectModal = lazy(() =>
+  import('../components/projects/CreateProjectModal').then((m) => ({
+    default: m.CreateProjectModal,
+  }))
+);
+const ShareClientModal = lazy(() =>
+  import('../components/projects/ShareClientModal').then((m) => ({
+    default: m.ShareClientModal,
+  }))
+);
 
 export const ProjectsPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -248,26 +257,32 @@ export const ProjectsPage: React.FC = () => {
         </div>
       )}
 
-      <CreateProjectModal
-        isOpen={isCreateOpen}
-        onClose={() => setIsCreateOpen(false)}
-        onCreated={(detail) => {
-          setToast(`Created ${detail.project.name}.`);
-          setShareDetail(detail);
-          loadProjects();
-        }}
-      />
+      {isCreateOpen && (
+        <Suspense fallback={null}>
+          <CreateProjectModal
+            isOpen={isCreateOpen}
+            onClose={() => setIsCreateOpen(false)}
+            onCreated={(detail) => {
+              setToast(`Created ${detail.project.name}.`);
+              setShareDetail(detail);
+              loadProjects();
+            }}
+          />
+        </Suspense>
+      )}
 
       {shareDetail && (
-        <ShareClientModal
-          isOpen={Boolean(shareDetail)}
-          projectId={shareDetail.project.id}
-          projectName={shareDetail.project.name}
-          shareLinks={shareDetail.share_links}
-          initialCreatedToken={shareDetail.newly_generated_token}
-          onClose={() => setShareDetail(null)}
-          onUpdated={loadProjects}
-        />
+        <Suspense fallback={null}>
+          <ShareClientModal
+            isOpen={Boolean(shareDetail)}
+            projectId={shareDetail.project.id}
+            projectName={shareDetail.project.name}
+            shareLinks={shareDetail.share_links}
+            initialCreatedToken={shareDetail.newly_generated_token}
+            onClose={() => setShareDetail(null)}
+            onUpdated={loadProjects}
+          />
+        </Suspense>
       )}
     </WorkspaceShell>
   );

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.db.migrations import seed_templates
 from app.db.session import get_db
+from app.services.buildflow import api_cache
 from app.models.project import Project
 from app.models.template import (
     FeatureTemplate,
@@ -184,19 +185,26 @@ def resolve_project_template(db: Session, project: Project) -> Optional[FeatureT
     return None
 
 
+_TEMPLATES_LIST_KEY = "templates:list"
+_TEMPLATE_DETAIL_PREFIX = "templates:detail:"
+_TEMPLATES_TTL_SECONDS = 300.0
+
+
 @router.get("/templates", response_model=list[TemplateSummaryResponse])
 def list_templates(
     search: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
-    if db.query(FeatureTemplate.id).count() == 0:
-        seed_templates(db)
-        db.commit()
+    has_search = bool(search and search.strip())
+    if not has_search:
+        cached = api_cache.get(_TEMPLATES_LIST_KEY)
+        if cached is not None:
+            return cached
 
     query = db.query(FeatureTemplate).options(
         selectinload(FeatureTemplate.groups).selectinload(FeatureTemplateGroup.items)
     )
-    if search and search.strip():
+    if has_search:
         term = f"%{search.strip()}%"
         query = query.filter(
             FeatureTemplate.category.ilike(term)
@@ -204,11 +212,23 @@ def list_templates(
             | FeatureTemplate.description.ilike(term)
         )
     rows = query.order_by(FeatureTemplate.sort_order, FeatureTemplate.id).all()
-    return [_serialize_template(t, include_groups=False) for t in rows]
+    if not rows and not has_search:
+        seed_templates(db)
+        db.commit()
+        rows = query.order_by(FeatureTemplate.sort_order, FeatureTemplate.id).all()
+
+    serialized = [_serialize_template(t, include_groups=False) for t in rows]
+    if not has_search:
+        api_cache.set(_TEMPLATES_LIST_KEY, serialized, _TEMPLATES_TTL_SECONDS)
+    return serialized
 
 
 @router.get("/templates/{template_id}", response_model=TemplateDetailResponse)
 def get_template(template_id: int, db: Session = Depends(get_db)):
+    cache_key = f"{_TEMPLATE_DETAIL_PREFIX}{template_id}"
+    cached = api_cache.get(cache_key)
+    if cached is not None:
+        return cached
     tpl = (
         db.query(FeatureTemplate)
         .options(selectinload(FeatureTemplate.groups).selectinload(FeatureTemplateGroup.items))
@@ -217,7 +237,9 @@ def get_template(template_id: int, db: Session = Depends(get_db)):
     )
     if tpl is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
-    return _serialize_template(tpl, include_groups=True)
+    serialized = _serialize_template(tpl, include_groups=True)
+    api_cache.set(cache_key, serialized, _TEMPLATES_TTL_SECONDS)
+    return serialized
 
 
 @router.post("/templates", response_model=TemplateDetailResponse, status_code=status.HTTP_201_CREATED)
@@ -244,6 +266,7 @@ def create_template(payload: TemplateCreate, db: Session = Depends(get_db)):
     _write_groups(db, tpl.id, payload.groups)
     db.commit()
     db.refresh(tpl)
+    api_cache.invalidate_prefix("templates:")
     return _serialize_template(tpl, include_groups=True)
 
 
@@ -269,6 +292,7 @@ def update_template(template_id: int, payload: TemplateUpdate, db: Session = Dep
 
     db.commit()
     db.refresh(tpl)
+    api_cache.invalidate_prefix("templates:")
     return _serialize_template(tpl, include_groups=True)
 
 
@@ -284,5 +308,6 @@ def delete_template(template_id: int, db: Session = Depends(get_db)):
         )
     db.delete(tpl)
     db.commit()
+    api_cache.invalidate_prefix("templates:")
     return None
 

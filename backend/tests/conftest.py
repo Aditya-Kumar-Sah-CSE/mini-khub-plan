@@ -10,6 +10,7 @@ from app.core.security import public_rate_limiter
 from app.db.migrations import seed_defaults
 from app.db.session import Base, get_db
 from app.main import app
+from app.services.buildflow import api_cache
 
 
 @pytest.fixture()
@@ -37,9 +38,11 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
         yield db_session
 
     public_rate_limiter.reset()
+    api_cache.clear()
     app.dependency_overrides[get_db] = _override_get_db
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
     public_rate_limiter.reset()
+    api_cache.clear()
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   Activity,
   Bell,
@@ -43,7 +43,6 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   onPrimaryAction,
 }) => {
   const navigate = useNavigate();
-  const location = useLocation();
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -56,6 +55,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
 
   useEffect(() => {
     let active = true;
+    // Shared deduped & TTL-cached requests: fetched once on mount instead of every route transition
     Promise.all([
       apiClient.getSettings().catch(() => null),
       apiClient.getDashboard().catch(() => null),
@@ -70,7 +70,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     return () => {
       active = false;
     };
-  }, [location.pathname]);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

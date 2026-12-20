@@ -1,5 +1,7 @@
-from fastapi import FastAPI
+import time
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from app.api.routes import (
     activity_settings,
@@ -17,13 +19,25 @@ app = FastAPI(title="BuildFlow — Mini K-Hub Plan API")
 raw_origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
 allow_origins = raw_origins or ["*"]
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Server-Timing", "X-Response-Time-Ms"],
 )
+
+
+@app.middleware("http")
+async def add_timing_headers(request: Request, call_next):
+    t0 = time.perf_counter()
+    response = await call_next(request)
+    dur_ms = (time.perf_counter() - t0) * 1000
+    response.headers["Server-Timing"] = f"app;dur={dur_ms:.1f}"
+    response.headers["X-Response-Time-Ms"] = f"{dur_ms:.1f}"
+    return response
 
 
 @app.get("/")

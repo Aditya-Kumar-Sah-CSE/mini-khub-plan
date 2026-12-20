@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Check,
@@ -13,11 +13,20 @@ import {
 import { ErrorBanner, EmptyState, LoadingSkeleton, ToastBanner } from '../components/common/FeedbackStates';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { WorkspaceShell } from '../components/layout/WorkspaceShell';
-import { CreateProjectModal } from '../components/projects/CreateProjectModal';
-import { ShareClientModal } from '../components/projects/ShareClientModal';
 import { apiClient } from '../services/apiClient';
 import type { DashboardData, ProjectDetail, ProjectSummary } from '../types/buildflow';
 import { extractErrorMessage, formatCurrency, formatRelativeTime, formatShortDate } from '../utils/format';
+
+const CreateProjectModal = lazy(() =>
+  import('../components/projects/CreateProjectModal').then((m) => ({
+    default: m.CreateProjectModal,
+  }))
+);
+const ShareClientModal = lazy(() =>
+  import('../components/projects/ShareClientModal').then((m) => ({
+    default: m.ShareClientModal,
+  }))
+);
 
 export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
@@ -392,30 +401,36 @@ export const DashboardPage: React.FC = () => {
         </>
       )}
 
-      <CreateProjectModal
-        isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-        onCreated={(detail) => {
-          setToast(
-            detail.newly_generated_token
-              ? `Created ${detail.project.name}. Client link: ${detail.newly_generated_token.share_path}`
-              : `Created ${detail.project.name}.`
-          );
-          setShareProject(detail);
-          loadDashboard();
-        }}
-      />
+      {isCreateModalOpen && (
+        <Suspense fallback={null}>
+          <CreateProjectModal
+            isOpen={isCreateModalOpen}
+            onClose={() => setIsCreateModalOpen(false)}
+            onCreated={(detail) => {
+              setToast(
+                detail.newly_generated_token
+                  ? `Created ${detail.project.name}. Client link: ${detail.newly_generated_token.share_path}`
+                  : `Created ${detail.project.name}.`
+              );
+              setShareProject(detail);
+              loadDashboard();
+            }}
+          />
+        </Suspense>
+      )}
 
       {shareProject && (
-        <ShareClientModal
-          isOpen={Boolean(shareProject)}
-          projectId={shareProject.project.id}
-          projectName={shareProject.project.name}
-          shareLinks={shareProject.share_links}
-          initialCreatedToken={shareProject.newly_generated_token}
-          onClose={() => setShareProject(null)}
-          onUpdated={loadDashboard}
-        />
+        <Suspense fallback={null}>
+          <ShareClientModal
+            isOpen={Boolean(shareProject)}
+            projectId={shareProject.project.id}
+            projectName={shareProject.project.name}
+            shareLinks={shareProject.share_links}
+            initialCreatedToken={shareProject.newly_generated_token}
+            onClose={() => setShareProject(null)}
+            onUpdated={loadDashboard}
+          />
+        </Suspense>
       )}
     </WorkspaceShell>
   );

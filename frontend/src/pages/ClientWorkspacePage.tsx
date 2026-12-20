@@ -52,6 +52,23 @@ export const ClientWorkspacePage: React.FC = () => {
   const [openCatalogSlug, setOpenCatalogSlug] = useState<string | null | undefined>(undefined);
   const requestSectionRef = useRef<HTMLElement>(null);
 
+  // Prevent search engines from indexing private client workspace URLs
+  useEffect(() => {
+    const existing = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    const prevContent = existing?.content ?? null;
+    const meta = existing ?? document.createElement('meta');
+    meta.name = 'robots';
+    meta.content = 'noindex, nofollow';
+    if (!existing) document.head.appendChild(meta);
+    return () => {
+      if (prevContent !== null && existing) {
+        existing.content = prevContent;
+      } else if (!existing) {
+        meta.remove();
+      }
+    };
+  }, []);
+
   const loadWorkspace = useCallback(async () => {
     if (!token) return;
     setLoading(true);

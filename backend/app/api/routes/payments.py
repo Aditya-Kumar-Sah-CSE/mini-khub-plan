@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
 from app.core.security import verify_razorpay_signature
@@ -36,9 +36,11 @@ def list_payments(
     project_id: Optional[int] = Query(None),
     status_filter: Optional[str] = Query(None, alias="status"),
     search: Optional[str] = Query(None),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Payment)
+    query = db.query(Payment).options(joinedload(Payment.project))
     if project_id is not None:
         query = query.filter(Payment.project_id == project_id)
     if search and search.strip():
@@ -52,6 +54,7 @@ def list_payments(
     if status_filter and status_filter != "all":
         items = [item for item in items if item.status == status_filter]
 
+    total = len(items)
     total_value = sum(item.amount_due for item in items if item.status != "cancelled")
     received_amount = sum(item.amount_paid for item in items if item.status != "cancelled")
     overdue_amount = sum(
@@ -65,9 +68,10 @@ def list_payments(
         if item.status in ("pending", "partial")
     )
 
+    page_items = items[offset : offset + limit] if limit is not None else items[offset:]
     return {
-        "items": items,
-        "total": len(items),
+        "items": page_items,
+        "total": total,
         "summary": {
             "total_value": round(total_value, 2),
             "amount_received": round(received_amount, 2),

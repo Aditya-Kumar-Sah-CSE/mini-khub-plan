@@ -1,9 +1,11 @@
+import threading
+import time
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 from fastapi import HTTPException, status
-from sqlalchemy import desc
-from sqlalchemy.orm import Session
+from sqlalchemy import case, desc, func
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
 from app.core.security import generate_share_token, hash_share_token
@@ -35,8 +37,54 @@ from app.schemas.buildflow import (
 )
 
 
+class SimpleTTLCache:
+    """Thread-safe in-process TTL cache for low-volatility read responses (templates, settings)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._store: dict[str, tuple[float, Any]] = {}
+
+    def get(self, key: str) -> Any:
+        now = time.monotonic()
+        with self._lock:
+            entry = self._store.get(key)
+            if entry is None:
+                return None
+            expires_at, value = entry
+            if now >= expires_at:
+                self._store.pop(key, None)
+                return None
+            return value
+
+    def set(self, key: str, value: Any, ttl_seconds: float) -> None:
+        with self._lock:
+            self._store[key] = (time.monotonic() + ttl_seconds, value)
+
+    def invalidate_prefix(self, prefix: str) -> None:
+        with self._lock:
+            for key in [k for k in self._store if k.startswith(prefix)]:
+                self._store.pop(key, None)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._store.clear()
+
+
+api_cache = SimpleTTLCache()
+
+
 def utcnow_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def get_or_create_settings(db: Session) -> tuple[DeveloperSettings, bool]:
+    row = db.query(DeveloperSettings).first()
+    if row is not None:
+        return row, False
+    row = DeveloperSettings()
+    db.add(row)
+    db.flush()
+    return row, True
 
 
 def ensure_default_categories_and_settings(db: Session) -> DeveloperSettings:
@@ -357,51 +405,212 @@ def serialize_activity(log: ActivityLog) -> ActivityLogResponse:
     )
 
 
-def serialize_project_summary(db: Session, project: Project) -> ProjectSummaryResponse:
-    metrics = compute_project_metrics(db, project)
-    tokens = (
-        db.query(ProjectShareToken)
-        .filter(ProjectShareToken.project_id == project.id)
+def build_project_summaries_batch(
+    db: Session,
+    projects: list[Project],
+) -> tuple[list[ProjectSummaryResponse], int]:
+    """Build ProjectSummaryResponse items in O(1) SQL round trips regardless of project count.
+
+    Returns (summaries, global_active_share_links_count).
+    """
+    if not projects:
+        return [], 0
+
+    project_ids = [p.id for p in projects]
+
+    # Single query: aggregate features, tasks, and pending client requests per project
+    feat_agg = (
+        db.query(
+            ProjectFeature.project_id.label("pid"),
+            func.sum(
+                case((ProjectFeature.status.notin_(["requested", "rejected"]), 1), else_=0)
+            ).label("feat_total"),
+            func.sum(
+                case((ProjectFeature.status == "completed", 1), else_=0)
+            ).label("feat_completed"),
+        )
+        .filter(ProjectFeature.project_id.in_(project_ids))
+        .group_by(ProjectFeature.project_id)
+        .subquery()
+    )
+    task_agg = (
+        db.query(
+            Task.project_id.label("pid"),
+            func.count(Task.id).label("task_total"),
+            func.sum(
+                case((Task.status == TaskStatus.DONE.value, 1), else_=0)
+            ).label("task_completed"),
+        )
+        .filter(Task.project_id.in_(project_ids))
+        .group_by(Task.project_id)
+        .subquery()
+    )
+    req_agg = (
+        db.query(
+            ClientRequest.project_id.label("pid"),
+            func.count(ClientRequest.id).label("req_pending"),
+        )
+        .filter(
+            ClientRequest.project_id.in_(project_ids),
+            ClientRequest.status == "requested",
+        )
+        .group_by(ClientRequest.project_id)
+        .subquery()
+    )
+
+    agg_rows = (
+        db.query(
+            Project.id,
+            feat_agg.c.feat_total,
+            feat_agg.c.feat_completed,
+            task_agg.c.task_total,
+            task_agg.c.task_completed,
+            req_agg.c.req_pending,
+        )
+        .outerjoin(feat_agg, feat_agg.c.pid == Project.id)
+        .outerjoin(task_agg, task_agg.c.pid == Project.id)
+        .outerjoin(req_agg, req_agg.c.pid == Project.id)
+        .filter(Project.id.in_(project_ids))
+        .all()
+    )
+    counts_by_pid = {
+        row[0]: (
+            int(row[1] or 0),
+            int(row[2] or 0),
+            int(row[3] or 0),
+            int(row[4] or 0),
+            int(row[5] or 0),
+        )
+        for row in agg_rows
+    }
+
+    # Single query: payment sums per project (evaluated against effective_payment_status)
+    today = date.today()
+    pay_rows = (
+        db.query(
+            Payment.project_id,
+            Payment.status,
+            Payment.amount_due,
+            Payment.amount_paid,
+            Payment.due_date,
+        )
+        .filter(Payment.project_id.in_(project_ids))
+        .all()
+    )
+    pay_by_pid: dict[int, list[Decimal]] = {
+        pid: [Decimal("0"), Decimal("0"), Decimal("0")] for pid in project_ids
+    }
+    for pid, p_status, amount_due, amount_paid, due_date in pay_rows:
+        if p_status == "cancelled":
+            continue
+        due = Decimal(str(amount_due or 0))
+        paid = Decimal(str(amount_paid or 0))
+        if paid >= due and due > 0:
+            eff = "paid"
+        elif due_date and due_date < today and paid < due:
+            eff = "overdue"
+        elif paid > 0:
+            eff = "partial"
+        else:
+            eff = "pending"
+        bucket = pay_by_pid[pid]
+        bucket[0] += paid
+        remaining = max(Decimal("0"), due - paid)
+        if eff == "overdue":
+            bucket[2] += remaining
+        elif eff in ("pending", "partial"):
+            bucket[1] += remaining
+
+    # Single query: non-revoked share tokens ordered newest first
+    now = utcnow_naive()
+    token_rows = (
+        db.query(
+            ProjectShareToken.project_id,
+            ProjectShareToken.token_prefix,
+            ProjectShareToken.expires_at,
+        )
+        .filter(
+            ProjectShareToken.project_id.in_(project_ids),
+            ProjectShareToken.revoked_at.is_(None),
+        )
         .order_by(desc(ProjectShareToken.created_at))
         .all()
     )
-    active_token = next((t for t in tokens if is_token_active(t)), None)
-    return ProjectSummaryResponse(
-        id=project.id,
-        name=project.name,
-        category=project.category,
-        description=project.description,
-        status=project.status,
-        currency=project.currency,
-        payment_type=project.payment_type,
-        template_id=project.template_id,
-        pricing_mode=project.pricing_mode or "standard",
-        default_budget=float(project.default_budget if project.default_budget is not None else (project.total_budget or 0)),
-        negotiated_budget=float(project.negotiated_budget if project.negotiated_budget is not None else (project.total_budget or 0)),
-        discount_amount=float(project.discount_amount or 0),
-        other_charges=float(project.other_charges or 0),
-        client_agreed_budget=float(project.client_agreed_budget) if project.client_agreed_budget is not None else None,
-        total_budget=float(project.total_budget or 0),
-        start_date=project.start_date,
-        expected_delivery_date=project.expected_delivery_date,
-        client_id=project.client_id,
-        client_name=project.client.name if project.client else "Client",
-        client_company=project.client.company if project.client else None,
-        tech_stack=dict(project.tech_stack or {}),
-        progress_percent=metrics.progress_percent,
-        features_total=metrics.features_total,
-        features_completed=metrics.features_completed,
-        tasks_total=metrics.tasks_total,
-        tasks_completed=metrics.tasks_completed,
-        amount_received=metrics.amount_received,
-        pending_amount=metrics.pending_amount,
-        overdue_amount=metrics.overdue_amount,
-        pending_requests_count=metrics.pending_requests_count,
-        active_share_token_prefix=active_token.token_prefix if active_token else None,
-        archived_at=project.archived_at,
-        created_at=project.created_at,
-        updated_at=project.updated_at,
-    )
+    active_prefix_by_pid: dict[int, str] = {}
+    active_links_count = 0
+    for pid, prefix, expires_at in token_rows:
+        if expires_at is not None and expires_at <= now:
+            continue
+        active_links_count += 1
+        if pid not in active_prefix_by_pid:
+            active_prefix_by_pid[pid] = prefix
+
+    summaries: list[ProjectSummaryResponse] = []
+    for project in projects:
+        ft, fc, tt, tc, rp = counts_by_pid.get(project.id, (0, 0, 0, 0, 0))
+        if ft > 0:
+            progress_percent = round((fc / ft) * 100)
+        elif tt > 0:
+            progress_percent = round((tc / tt) * 100)
+        else:
+            progress_percent = 0
+        recv, pend, ovd = pay_by_pid[project.id]
+        summaries.append(
+            ProjectSummaryResponse(
+                id=project.id,
+                name=project.name,
+                category=project.category,
+                description=project.description,
+                status=project.status,
+                currency=project.currency,
+                payment_type=project.payment_type,
+                template_id=project.template_id,
+                pricing_mode=project.pricing_mode or "standard",
+                default_budget=float(
+                    project.default_budget
+                    if project.default_budget is not None
+                    else (project.total_budget or 0)
+                ),
+                negotiated_budget=float(
+                    project.negotiated_budget
+                    if project.negotiated_budget is not None
+                    else (project.total_budget or 0)
+                ),
+                discount_amount=float(project.discount_amount or 0),
+                other_charges=float(project.other_charges or 0),
+                client_agreed_budget=(
+                    float(project.client_agreed_budget)
+                    if project.client_agreed_budget is not None
+                    else None
+                ),
+                total_budget=float(project.total_budget or 0),
+                start_date=project.start_date,
+                expected_delivery_date=project.expected_delivery_date,
+                client_id=project.client_id,
+                client_name=project.client.name if project.client else "Client",
+                client_company=project.client.company if project.client else None,
+                tech_stack=dict(project.tech_stack or {}),
+                progress_percent=progress_percent,
+                features_total=ft,
+                features_completed=fc,
+                tasks_total=tt,
+                tasks_completed=tc,
+                amount_received=float(recv),
+                pending_amount=float(pend),
+                overdue_amount=float(ovd),
+                pending_requests_count=rp,
+                active_share_token_prefix=active_prefix_by_pid.get(project.id),
+                archived_at=project.archived_at,
+                created_at=project.created_at,
+                updated_at=project.updated_at,
+            )
+        )
+    return summaries, active_links_count
+
+
+def serialize_project_summary(db: Session, project: Project) -> ProjectSummaryResponse:
+    items, _ = build_project_summaries_batch(db, [project])
+    return items[0]
 
 
 def serialize_project_detail(
@@ -409,10 +618,9 @@ def serialize_project_detail(
     project: Project,
     newly_generated_token: Optional[ShareTokenCreatedResponse] = None,
 ) -> ProjectDetailResponse:
-    summary = serialize_project_summary(db, project)
-    metrics = compute_project_metrics(db, project)
     features = (
         db.query(ProjectFeature)
+        .options(joinedload(ProjectFeature.category), joinedload(ProjectFeature.project))
         .filter(ProjectFeature.project_id == project.id)
         .order_by(ProjectFeature.id)
         .all()
@@ -425,12 +633,14 @@ def serialize_project_detail(
     )
     payments = (
         db.query(Payment)
+        .options(joinedload(Payment.project))
         .filter(Payment.project_id == project.id)
         .order_by(Payment.id)
         .all()
     )
     invoices = (
         db.query(Invoice)
+        .options(joinedload(Invoice.project).joinedload(Project.client))
         .filter(Invoice.project_id == project.id)
         .order_by(desc(Invoice.issued_at))
         .all()
@@ -455,6 +665,7 @@ def serialize_project_detail(
     )
     activities = (
         db.query(ActivityLog)
+        .options(joinedload(ActivityLog.project))
         .filter(ActivityLog.project_id == project.id)
         .order_by(desc(ActivityLog.created_at), desc(ActivityLog.id))
         .limit(50)
@@ -466,6 +677,117 @@ def serialize_project_detail(
         .order_by(desc(PricingChangeLog.created_at), desc(PricingChangeLog.id))
         .limit(100)
         .all()
+    )
+    task_stats = (
+        db.query(
+            func.count(Task.id),
+            func.sum(case((Task.status == TaskStatus.DONE.value, 1), else_=0)),
+        )
+        .filter(Task.project_id == project.id)
+        .one()
+    )
+
+    # Reuse already-loaded collections to compute metrics & summary with ZERO extra queries!
+    active_features = [f for f in features if f.status not in ("requested", "rejected")]
+    features_completed = sum(1 for f in active_features if f.status == "completed")
+    features_in_progress = sum(
+        1 for f in active_features if f.status in ("in_progress", "under_review")
+    )
+    features_pending = sum(1 for f in active_features if f.status == "not_started")
+    features_total = len(active_features)
+    pending_requests_count = sum(1 for r in requests if r.status == "requested")
+    tasks_total = int(task_stats[0] or 0)
+    tasks_completed = int(task_stats[1] or 0)
+
+    if features_total > 0:
+        progress_percent = round((features_completed / features_total) * 100)
+    elif tasks_total > 0:
+        progress_percent = round((tasks_completed / tasks_total) * 100)
+    else:
+        progress_percent = 0
+
+    today = date.today()
+    amount_received = Decimal("0")
+    pending_amount = Decimal("0")
+    overdue_amount = Decimal("0")
+    for p in payments:
+        status_val = effective_payment_status(p, today=today)
+        if status_val == "cancelled":
+            continue
+        due = Decimal(str(p.amount_due or 0))
+        paid = Decimal(str(p.amount_paid or 0))
+        amount_received += paid
+        remaining = max(Decimal("0"), due - paid)
+        if status_val == "overdue":
+            overdue_amount += remaining
+        elif status_val in ("pending", "partial"):
+            pending_amount += remaining
+
+    total_budget = Decimal(str(project.total_budget or 0))
+    metrics = ProjectMetrics(
+        progress_percent=progress_percent,
+        features_total=features_total,
+        features_completed=features_completed,
+        features_in_progress=features_in_progress,
+        features_pending=features_pending,
+        pending_requests_count=pending_requests_count,
+        tasks_total=tasks_total,
+        tasks_completed=tasks_completed,
+        total_budget=float(total_budget),
+        amount_received=float(amount_received),
+        pending_amount=float(pending_amount),
+        overdue_amount=float(overdue_amount),
+        remaining_budget=float(max(Decimal("0"), total_budget - amount_received)),
+    )
+
+    active_token = next((t for t in share_links if is_token_active(t)), None)
+    summary = ProjectSummaryResponse(
+        id=project.id,
+        name=project.name,
+        category=project.category,
+        description=project.description,
+        status=project.status,
+        currency=project.currency,
+        payment_type=project.payment_type,
+        template_id=project.template_id,
+        pricing_mode=project.pricing_mode or "standard",
+        default_budget=float(
+            project.default_budget
+            if project.default_budget is not None
+            else (project.total_budget or 0)
+        ),
+        negotiated_budget=float(
+            project.negotiated_budget
+            if project.negotiated_budget is not None
+            else (project.total_budget or 0)
+        ),
+        discount_amount=float(project.discount_amount or 0),
+        other_charges=float(project.other_charges or 0),
+        client_agreed_budget=(
+            float(project.client_agreed_budget)
+            if project.client_agreed_budget is not None
+            else None
+        ),
+        total_budget=float(total_budget),
+        start_date=project.start_date,
+        expected_delivery_date=project.expected_delivery_date,
+        client_id=project.client_id,
+        client_name=project.client.name if project.client else "Client",
+        client_company=project.client.company if project.client else None,
+        tech_stack=dict(project.tech_stack or {}),
+        progress_percent=progress_percent,
+        features_total=features_total,
+        features_completed=features_completed,
+        tasks_total=tasks_total,
+        tasks_completed=tasks_completed,
+        amount_received=float(amount_received),
+        pending_amount=float(pending_amount),
+        overdue_amount=float(overdue_amount),
+        pending_requests_count=pending_requests_count,
+        active_share_token_prefix=active_token.token_prefix if active_token else None,
+        archived_at=project.archived_at,
+        created_at=project.created_at,
+        updated_at=project.updated_at,
     )
 
     return ProjectDetailResponse(
