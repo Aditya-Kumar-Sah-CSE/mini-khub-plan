@@ -410,6 +410,10 @@ export const FeaturesPage: React.FC = () => {
             setEditingFeature(null);
             setFeatureModalOpen(true);
           }}
+          onBudgetSynced={() => {
+            setToast('Project budget synced with active features.');
+            loadData();
+          }}
         />
       )}
 
@@ -862,8 +866,15 @@ export const FeaturesPage: React.FC = () => {
                               )}
                             </div>
                             <span className="font-label text-label-sm text-on-surface-variant">
-                              {feat.group_name ? `${feat.group_name} · ` : ''}
-                              {feat.category_name || 'Feature'} · {feat.priority}
+                              {(() => {
+                                const group = (feat.group_name || '').trim();
+                                const cat = (feat.category_name || 'Feature').trim();
+                                const label =
+                                  group && group.toLowerCase() !== cat.toLowerCase()
+                                    ? `${group} · ${cat}`
+                                    : group || cat;
+                                return `${label} · ${feat.priority}`;
+                              })()}
                               {feat.estimated_days != null ? ` · ${feat.estimated_days}d` : ''}
                               {feat.project_name && !scopedProjectId ? ` · ${feat.project_name}` : ''}
                             </span>

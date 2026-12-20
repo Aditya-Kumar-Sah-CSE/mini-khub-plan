@@ -119,6 +119,10 @@ export const ProjectOverviewPage: React.FC = () => {
             onAddTaskClick={() => setAddTaskOpen(true)}
             onAddFeatureClick={() => setAddFeatureOpen(true)}
             onToggleArchive={handleToggleArchive}
+            onBudgetSynced={() => {
+              setToast('Project budget synced with active features.');
+              loadDetail();
+            }}
           />
 
           {/* 5 Overview Metrics */}

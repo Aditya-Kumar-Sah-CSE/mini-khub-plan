@@ -1,7 +1,7 @@
 import threading
 import time
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
 from fastapi import HTTPException, status
 from sqlalchemy import case, desc, func
@@ -216,6 +216,10 @@ def compute_project_metrics(db: Session, project: Project) -> ProjectMetrics:
             pending_amount += remaining
 
     total_budget = Decimal(str(project.total_budget or 0))
+    features_budget_total = sum(
+        (Decimal(str(f.price or 0)) for f in active_features),
+        Decimal("0"),
+    )
     remaining_budget = max(Decimal("0"), total_budget - amount_received)
 
     return ProjectMetrics(
@@ -228,11 +232,73 @@ def compute_project_metrics(db: Session, project: Project) -> ProjectMetrics:
         tasks_total=tasks_total,
         tasks_completed=tasks_completed,
         total_budget=float(total_budget),
+        features_budget_total=float(features_budget_total),
         amount_received=float(amount_received),
         pending_amount=float(pending_amount),
         overdue_amount=float(overdue_amount),
         remaining_budget=float(remaining_budget),
     )
+
+
+def sync_project_budget_from_features(
+    db: Session,
+    project: Project,
+    reason: str = "Synced project budget with active features",
+) -> tuple[Decimal, Decimal]:
+    active_features = (
+        db.query(ProjectFeature)
+        .filter(
+            ProjectFeature.project_id == project.id,
+            ProjectFeature.status.notin_(["requested", "rejected"]),
+        )
+        .all()
+    )
+    default_sum = Decimal("0.00")
+    features_sum = Decimal("0.00")
+    for feat in active_features:
+        qty = int(feat.quantity or 1)
+        price_val = Decimal(str(feat.price or 0)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        def_unit = (
+            Decimal(str(feat.default_price))
+            if feat.default_price is not None and Decimal(str(feat.default_price)) > 0
+            else (price_val / qty if qty > 0 else price_val)
+        )
+        default_sum += (def_unit * qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        features_sum += price_val
+
+    other_charges = Decimal(str(project.other_charges or 0)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    discount_amount = Decimal(str(project.discount_amount or 0)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    old_total = Decimal(str(project.total_budget or 0)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    new_total = max(
+        Decimal("0.00"),
+        (features_sum + other_charges - discount_amount).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        ),
+    )
+
+    project.default_budget = default_sum
+    project.negotiated_budget = features_sum
+    project.total_budget = new_total
+
+    if new_total != old_total:
+        log_pricing_change(
+            db,
+            project_id=project.id,
+            change_type="budget_recalculated",
+            field_name="total_budget",
+            old_value=f"{float(old_total):.2f}",
+            new_value=f"{float(new_total):.2f}",
+            reason=reason,
+        )
+    return old_total, new_total
 
 
 def is_token_active(token: ProjectShareToken, now: Optional[datetime] = None) -> bool:
@@ -770,6 +836,10 @@ def serialize_project_detail(
             pending_amount += remaining
 
     total_budget = Decimal(str(project.total_budget or 0))
+    features_budget_total = sum(
+        (Decimal(str(f.price or 0)) for f in active_features),
+        Decimal("0"),
+    )
     metrics = ProjectMetrics(
         progress_percent=progress_percent,
         features_total=features_total,
@@ -780,6 +850,7 @@ def serialize_project_detail(
         tasks_total=tasks_total,
         tasks_completed=tasks_completed,
         total_budget=float(total_budget),
+        features_budget_total=float(features_budget_total),
         amount_received=float(amount_received),
         pending_amount=float(pending_amount),
         overdue_amount=float(overdue_amount),

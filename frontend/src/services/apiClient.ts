@@ -335,6 +335,12 @@ export const apiClient = {
     return requestJson<ProjectDetail>(`/projects/${projectId}/restore`, { method: 'POST' });
   },
 
+  recalculateProjectBudget(projectId: number): Promise<ProjectDetail> {
+    return requestJson<ProjectDetail>(`/projects/${projectId}/recalculate-budget`, {
+      method: 'POST',
+    });
+  },
+
   getFeatureCategories(): Promise<FeatureCategory[]> {
     return requestJson<FeatureCategory[]>('/feature-categories');
   },

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   Archive,
@@ -7,11 +7,13 @@ import {
   IndianRupee,
   Pencil,
   Plus,
+  RefreshCw,
   RotateCcw,
   Share2,
   ShoppingBag,
   Sparkles,
 } from 'lucide-react';
+import { apiClient } from '../../services/apiClient';
 import type { ProjectDetail } from '../../types/buildflow';
 import { formatCurrency, formatShortDate } from '../../utils/format';
 import { StatusBadge } from '../common/StatusBadge';
@@ -23,6 +25,7 @@ interface ProjectSubNavProps {
   onAddTaskClick?: () => void;
   onAddFeatureClick?: () => void;
   onToggleArchive?: () => void;
+  onBudgetSynced?: () => void;
 }
 
 export const ProjectSubNav: React.FC<ProjectSubNavProps> = ({
@@ -32,9 +35,32 @@ export const ProjectSubNav: React.FC<ProjectSubNavProps> = ({
   onAddTaskClick,
   onAddFeatureClick,
   onToggleArchive,
+  onBudgetSynced,
 }) => {
-  const { project } = detail;
+  const { project, metrics } = detail;
   const basePath = `/projects/${project.id}`;
+  const [syncing, setSyncing] = useState(false);
+
+  const expectedBudget = Math.max(
+    0,
+    (metrics.features_budget_total ?? 0) +
+      Number(project.other_charges ?? 0) -
+      Number(project.discount_amount ?? 0)
+  );
+  const hasBudgetDrift =
+    metrics.features_total > 0 &&
+    metrics.features_budget_total != null &&
+    Math.abs(Number(project.total_budget ?? 0) - expectedBudget) >= 1;
+
+  const handleSyncBudget = async () => {
+    setSyncing(true);
+    try {
+      await apiClient.recalculateProjectBudget(project.id);
+      onBudgetSynced?.();
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const tabs = [
     { to: basePath, label: 'Overview', end: true },
@@ -68,9 +94,22 @@ export const ProjectSubNav: React.FC<ProjectSubNavProps> = ({
                 <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
                 Deadline: {formatShortDate(project.expected_delivery_date)}
               </span>
-              <span className="inline-flex items-center gap-1.5 tabular-nums">
+              <span className="inline-flex flex-wrap items-center gap-1.5 tabular-nums">
                 <IndianRupee className="w-3.5 h-3.5" aria-hidden="true" />
                 Total Budget: {formatCurrency(project.total_budget, project.currency)}
+                {hasBudgetDrift && (
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={handleSyncBudget}
+                    className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-warning-container text-on-warning-container font-label text-label-sm hover:opacity-90 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    {syncing
+                      ? 'Syncing...'
+                      : `Sync Budget (${formatCurrency(expectedBudget, project.currency)})`}
+                  </button>
+                )}
               </span>
             </div>
           </div>

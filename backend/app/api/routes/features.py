@@ -114,6 +114,18 @@ def create_feature(project_id: int, payload: FeatureCreate, db: Session = Depend
     )
     db.add(feature)
     db.flush()
+    old_total = Decimal(str(project.total_budget or 0))
+    added_default_total = (def_price * qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    added_final_total = final_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    project.default_budget = (
+        Decimal(str(project.default_budget or 0)) + added_default_total
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    project.negotiated_budget = (
+        Decimal(str(project.negotiated_budget or 0)) + added_final_total
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    project.total_budget = (old_total + added_final_total).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
     log_pricing_change(
         db,
         project_id=project.id,
@@ -121,9 +133,20 @@ def create_feature(project_id: int, payload: FeatureCreate, db: Session = Depend
         change_type="feature_added",
         field_name="price",
         old_value="0.00",
-        new_value=f"{float(final_price):.2f}",
+        new_value=f"{float(added_final_total):.2f}",
         reason=f"Added feature: {feature.title}",
     )
+    if added_final_total != 0:
+        log_pricing_change(
+            db,
+            project_id=project.id,
+            feature_id=feature.id,
+            change_type="budget_updated",
+            field_name="total_budget",
+            old_value=f"{float(old_total):.2f}",
+            new_value=f"{float(project.total_budget):.2f}",
+            reason=f"Added feature: {feature.title}",
+        )
     log_activity(
         db,
         project_id=project.id,
@@ -363,7 +386,18 @@ def update_feature(feature_id: int, payload: FeatureUpdate, db: Session = Depend
 
     data = payload.model_dump(exclude_unset=True)
     reason = data.pop("reason", None)
-    old_price = Decimal(str(feature.price or 0))
+    old_qty = int(feature.quantity or 1)
+    old_price = Decimal(str(feature.price or 0)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    old_def_unit = (
+        Decimal(str(feature.default_price))
+        if feature.default_price is not None and Decimal(str(feature.default_price)) > 0
+        else (old_price / old_qty if old_qty > 0 else old_price)
+    )
+    old_default_total = (old_def_unit * old_qty).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
     old_custom = feature.custom_price
 
     if "category_slug" in data:
@@ -374,22 +408,33 @@ def update_feature(feature_id: int, payload: FeatureUpdate, db: Session = Depend
     for field, val in data.items():
         setattr(feature, field, val)
 
-    # Recompute final price only when pricing fields were explicitly edited (never on status completion!)
+    # Recompute final price and sync project budget only when pricing fields were explicitly edited
     if any(k in data for k in ("custom_price", "default_price", "quantity", "price")):
         qty = int(feature.quantity or 1)
         if "price" in data and "custom_price" not in data:
             unit_price = Decimal(str(data["price"]))
             feature.custom_price = unit_price
-            feature.price = unit_price * qty
+            feature.price = (unit_price * qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         else:
             unit = (
                 Decimal(str(feature.custom_price))
                 if feature.custom_price is not None
                 else Decimal(str(feature.default_price or 0))
             )
-            feature.price = unit * qty
+            feature.price = (unit * qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-        new_price = Decimal(str(feature.price or 0))
+        new_price = Decimal(str(feature.price or 0)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        new_def_unit = (
+            Decimal(str(feature.default_price))
+            if feature.default_price is not None and Decimal(str(feature.default_price)) > 0
+            else (new_price / qty if qty > 0 else new_price)
+        )
+        new_default_total = (new_def_unit * qty).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
         if new_price != old_price or feature.custom_price != old_custom:
             log_pricing_change(
                 db,
@@ -401,6 +446,32 @@ def update_feature(feature_id: int, payload: FeatureUpdate, db: Session = Depend
                 new_value=f"{float(new_price):.2f}",
                 reason=reason or f"Updated pricing for {feature.title}",
             )
+
+        if feature.status not in ("requested", "rejected"):
+            price_delta = new_price - old_price
+            default_delta = new_default_total - old_default_total
+            if price_delta != 0 or default_delta != 0:
+                project = db.query(Project).filter(Project.id == feature.project_id).first()
+                if project is not None:
+                    old_total = Decimal(str(project.total_budget or 0))
+                    project.default_budget = max(
+                        Decimal("0.00"),
+                        (Decimal(str(project.default_budget or 0)) + default_delta).quantize(
+                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                        ),
+                    )
+                    project.negotiated_budget = max(
+                        Decimal("0.00"),
+                        (Decimal(str(project.negotiated_budget or 0)) + price_delta).quantize(
+                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                        ),
+                    )
+                    project.total_budget = max(
+                        Decimal("0.00"),
+                        (old_total + price_delta).quantize(
+                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                        ),
+                    )
 
     if "status" in data:
         feature.completed_at = utcnow_naive() if feature.status == "completed" else None
@@ -423,6 +494,50 @@ def delete_feature(feature_id: int, db: Session = Depends(get_db)):
     feature = db.query(ProjectFeature).filter(ProjectFeature.id == feature_id).first()
     if feature is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feature not found")
+
+    if feature.status not in ("requested", "rejected"):
+        project = db.query(Project).filter(Project.id == feature.project_id).first()
+        if project is not None:
+            qty = int(feature.quantity or 1)
+            old_price = Decimal(str(feature.price or 0)).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            def_unit = (
+                Decimal(str(feature.default_price))
+                if feature.default_price is not None and Decimal(str(feature.default_price)) > 0
+                else (old_price / qty if qty > 0 else old_price)
+            )
+            old_default_total = (def_unit * qty).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            old_total = Decimal(str(project.total_budget or 0))
+            project.default_budget = max(
+                Decimal("0.00"),
+                (Decimal(str(project.default_budget or 0)) - old_default_total).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                ),
+            )
+            project.negotiated_budget = max(
+                Decimal("0.00"),
+                (Decimal(str(project.negotiated_budget or 0)) - old_price).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                ),
+            )
+            project.total_budget = max(
+                Decimal("0.00"),
+                (old_total - old_price).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+            )
+            if old_price != 0:
+                log_pricing_change(
+                    db,
+                    project_id=project.id,
+                    feature_id=None,
+                    change_type="feature_removed",
+                    field_name="total_budget",
+                    old_value=f"{float(old_total):.2f}",
+                    new_value=f"{float(project.total_budget):.2f}",
+                    reason=f"Removed feature: {feature.title}",
+                )
 
     log_activity(
         db,

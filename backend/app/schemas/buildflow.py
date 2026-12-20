@@ -236,6 +236,7 @@ class ProjectMetrics(BaseModel):
     tasks_total: int
     tasks_completed: int
     total_budget: float
+    features_budget_total: float = 0.0
     amount_received: float
     pending_amount: float
     overdue_amount: float

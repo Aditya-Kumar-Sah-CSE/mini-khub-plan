@@ -38,6 +38,7 @@ from app.services.buildflow import (
     serialize_activity,
     serialize_milestone,
     serialize_project_detail,
+    sync_project_budget_from_features,
     utcnow_naive,
 )
 
@@ -425,6 +426,26 @@ def update_project(project_id: int, payload: ProjectUpdate, db: Session = Depend
         project_id=project.id,
         event_type="project",
         title=f"Project updated: {project.name}",
+        entity_type="project",
+        entity_id=project.id,
+    )
+    db.commit()
+    db.refresh(project)
+    return serialize_project_detail(db, project)
+
+
+@router.post("/projects/{project_id}/recalculate-budget", response_model=ProjectDetailResponse)
+def recalculate_project_budget(project_id: int, db: Session = Depends(get_db)):
+    project = get_project_or_404(db, project_id)
+    old_total, new_total = sync_project_budget_from_features(
+        db, project, reason="Manual budget sync with active features"
+    )
+    log_activity(
+        db,
+        project_id=project.id,
+        event_type="project",
+        title=f"Budget synced: {project.name}",
+        description=f"{project.currency} {float(old_total):,.0f} → {project.currency} {float(new_total):,.0f}",
         entity_type="project",
         entity_id=project.id,
     )

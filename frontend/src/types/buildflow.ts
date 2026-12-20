@@ -285,6 +285,7 @@ export interface ProjectMetrics {
   tasks_total: number;
   tasks_completed: number;
   total_budget: number;
+  features_budget_total?: number;
   amount_received: number;
   pending_amount: number;
   overdue_amount: number;

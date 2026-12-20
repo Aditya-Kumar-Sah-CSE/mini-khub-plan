@@ -1194,3 +1194,58 @@ def test_bulk_update_features_status_and_discount(client):
         initial_budget + 5000.0, 2
     )
 
+
+def test_feature_crud_and_recalculate_sync_project_budget(client):
+    proj = _create_sample_project(client, "Budget Sync App")
+    pid = proj["project"]["id"]
+    initial_budget = proj["project"]["total_budget"]
+
+    # Create single feature -> increases total_budget & default_budget
+    f_resp = client.post(
+        f"/api/v1/projects/{pid}/features",
+        json={
+            "title": "Analytics Module",
+            "category_slug": "additional",
+            "priority": "high",
+            "default_price": 4000,
+            "quantity": 1,
+            "price": 4000,
+        },
+    )
+    assert f_resp.status_code == 201, f_resp.text
+    fid = f_resp.json()["id"]
+    assert client.get(f"/api/v1/projects/{pid}").json()["project"]["total_budget"] == round(
+        initial_budget + 4000.0, 2
+    )
+
+    # Status-only update MUST NOT alter budget
+    assert client.patch(f"/api/v1/features/{fid}", json={"status": "completed"}).status_code == 200
+    assert client.get(f"/api/v1/projects/{pid}").json()["project"]["total_budget"] == round(
+        initial_budget + 4000.0, 2
+    )
+
+    # Single price edit -> decreases total_budget by delta (4000 -> 1500 = -2500)
+    upd = client.patch(f"/api/v1/features/{fid}", json={"custom_price": 1500})
+    assert upd.status_code == 200
+    assert upd.json()["price"] == 1500.0
+    assert client.get(f"/api/v1/projects/{pid}").json()["project"]["total_budget"] == round(
+        initial_budget + 1500.0, 2
+    )
+
+    # Delete feature -> subtracts 1500 from total_budget
+    assert client.delete(f"/api/v1/features/{fid}").status_code == 204
+    assert client.get(f"/api/v1/projects/{pid}").json()["project"]["total_budget"] == round(
+        initial_budget, 2
+    )
+
+    # Simulate legacy drift via PATCH /projects/{id}, then verify recalculate-budget fixes it
+    detail_before = client.get(f"/api/v1/projects/{pid}").json()
+    expected = detail_before["metrics"]["features_budget_total"]
+    client.patch(f"/api/v1/projects/{pid}", json={"total_budget": expected + 21600.0})
+    drifted = client.get(f"/api/v1/projects/{pid}").json()
+    assert drifted["project"]["total_budget"] == expected + 21600.0
+
+    synced = client.post(f"/api/v1/projects/{pid}/recalculate-budget")
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["project"]["total_budget"] == expected
+
