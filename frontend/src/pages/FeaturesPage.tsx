@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Inbox, LayoutGrid, Pencil, Table2, Trash2 } from 'lucide-react';
 import { EmptyState, ErrorBanner, LoadingSkeleton, ToastBanner } from '../components/common/FeedbackStates';
@@ -41,6 +41,12 @@ export const FeaturesPage: React.FC = () => {
   const [approvingReq, setApprovingReq] = useState<ClientRequestItem | null>(null);
   const [approvePrice, setApprovePrice] = useState('0');
   const [approveNotes, setApproveNotes] = useState('');
+  const [selectedRequestIds, setSelectedRequestIds] = useState<Set<number>>(() => new Set());
+  const [bulkDiscountInput, setBulkDiscountInput] = useState('0');
+  const [bulkApproveOpen, setBulkApproveOpen] = useState(false);
+  const [bulkNotes, setBulkNotes] = useState('');
+  const [bulkSubmitting, setBulkSubmitting] = useState(false);
+  const selectAllRef = useRef<HTMLInputElement | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [editProjectOpen, setEditProjectOpen] = useState(false);
 
@@ -122,6 +128,8 @@ export const FeaturesPage: React.FC = () => {
     try {
       await apiClient.approveClientRequest(approvingReq.project_id, approvingReq.id, {
         price: Number(approvePrice || 0),
+        default_price:
+          approvingReq.estimated_cost != null ? Number(approvingReq.estimated_cost) : undefined,
         category_slug: 'client_requested',
         developer_notes: approveNotes.trim() || undefined,
       });
@@ -129,9 +137,104 @@ export const FeaturesPage: React.FC = () => {
       setApprovingReq(null);
       setApprovePrice('0');
       setApproveNotes('');
+      setSelectedRequestIds((prev) => {
+        const next = new Set(prev);
+        next.delete(approvingReq.id);
+        return next;
+      });
       loadData();
     } catch (err) {
       setToast(extractErrorMessage(err, 'Failed to approve request.'));
+    }
+  };
+
+  const selectedRequests = useMemo(
+    () => requests.filter((r) => selectedRequestIds.has(r.id)),
+    [requests, selectedRequestIds]
+  );
+  const allRequestsSelected =
+    requests.length > 0 && selectedRequests.length === requests.length;
+  const someRequestsSelected = selectedRequests.length > 0 && !allRequestsSelected;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someRequestsSelected;
+    }
+  }, [someRequestsSelected]);
+
+  const rawDiscount = Number(bulkDiscountInput === '' ? 0 : bulkDiscountInput);
+  const bulkDiscountPct = Number.isFinite(rawDiscount)
+    ? Math.min(100, Math.max(0, rawDiscount))
+    : 0;
+  const getDiscountedPrice = (orig: number, pct: number) =>
+    Number(((orig * (100 - pct)) / 100).toFixed(2));
+  const selectedOriginalTotal = useMemo(
+    () => selectedRequests.reduce((acc, r) => acc + Number(r.estimated_cost ?? 0), 0),
+    [selectedRequests]
+  );
+  const selectedFinalTotal = useMemo(
+    () =>
+      selectedRequests.reduce(
+        (acc, r) => acc + getDiscountedPrice(Number(r.estimated_cost ?? 0), bulkDiscountPct),
+        0
+      ),
+    [selectedRequests, bulkDiscountPct]
+  );
+  const selectedSavings = Math.max(0, selectedOriginalTotal - selectedFinalTotal);
+
+  const toggleRequestSelection = (id: number) => {
+    setSelectedRequestIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllRequests = () => {
+    if (allRequestsSelected) {
+      setSelectedRequestIds(new Set());
+    } else {
+      setSelectedRequestIds(new Set(requests.map((r) => r.id)));
+    }
+  };
+
+  const handleBulkApproveSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedRequests.length === 0) return;
+    setBulkSubmitting(true);
+    try {
+      const byProject = new Map<number, ClientRequestItem[]>();
+      selectedRequests.forEach((req) => {
+        const list = byProject.get(req.project_id) ?? [];
+        list.push(req);
+        byProject.set(req.project_id, list);
+      });
+      await Promise.all(
+        Array.from(byProject.entries()).map(([pid, list]) =>
+          apiClient.approveClientRequestsBatch(pid, {
+            request_ids: list.map((r) => r.id),
+            discount_percent: bulkDiscountPct,
+            category_slug: 'client_requested',
+            developer_notes: bulkNotes.trim() || undefined,
+          })
+        )
+      );
+      const count = selectedRequests.length;
+      setToast(
+        bulkDiscountPct > 0
+          ? `Approved ${count} client ${count === 1 ? 'request' : 'requests'} with ${bulkDiscountPct}% discount.`
+          : `Approved ${count} client ${count === 1 ? 'request' : 'requests'} and added to project scope.`
+      );
+      setBulkApproveOpen(false);
+      setBulkNotes('');
+      setBulkDiscountInput('0');
+      setSelectedRequestIds(new Set());
+      loadData();
+    } catch (err) {
+      setToast(extractErrorMessage(err, 'Failed to approve selected requests.'));
+    } finally {
+      setBulkSubmitting(false);
     }
   };
 
@@ -278,27 +381,120 @@ export const FeaturesPage: React.FC = () => {
           {/* Client Requested Features Approval Banner */}
           {requests.length > 0 && (
             <section aria-label="Pending client requests" className="flex flex-col gap-gutter-md">
-              <h2 className="font-title text-title-md text-on-surface flex items-center gap-gutter-sm">
-                <Inbox className="w-4 h-4 text-warning" aria-hidden="true" />
-                Client Requested Features — Awaiting Approval
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+                <h2 className="font-title text-title-md text-on-surface flex items-center gap-gutter-sm">
+                  <Inbox className="w-4 h-4 text-warning" aria-hidden="true" />
+                  Client Requested Features — Awaiting Approval
+                </h2>
+                <label className="inline-flex items-center gap-gutter-sm px-gutter-md py-1.5 rounded border border-outline-variant bg-surface-container-lowest cursor-pointer hover:bg-surface-container-low text-label-md font-label text-on-surface select-none">
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    aria-label="Select all client requests"
+                    checked={allRequestsSelected}
+                    onChange={toggleSelectAllRequests}
+                    className="rounded border-outline-variant text-secondary"
+                  />
+                  <span>
+                    Select All ({selectedRequests.length}/{requests.length})
+                  </span>
+                </label>
+              </div>
+
+              {selectedRequests.length > 0 && (
+                <div className="bg-surface-container-low border border-secondary/40 rounded-lg p-gutter-md shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-gutter-md">
+                  <div className="flex flex-wrap items-center gap-gutter-sm sm:gap-gutter-md tabular-nums">
+                    <span className="px-2 py-0.5 rounded bg-secondary text-on-secondary font-label text-label-sm">
+                      {selectedRequests.length} selected
+                    </span>
+                    <div className="flex flex-wrap items-center gap-gutter-xs text-body-sm">
+                      <span className="text-on-surface-variant">Total:</span>
+                      {selectedSavings >= 0.5 && (
+                        <span className="line-through text-on-surface-variant">
+                          {formatCurrency(selectedOriginalTotal)}
+                        </span>
+                      )}
+                      <span className="font-headline text-title-md text-primary">
+                        {formatCurrency(selectedFinalTotal)}
+                      </span>
+                      {selectedSavings >= 0.5 && (
+                        <span className="px-1.5 py-0.5 rounded-sm bg-success-container text-on-success-container font-label text-label-sm">
+                          Save {formatCurrency(selectedSavings)} ({bulkDiscountPct}% off)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-gutter-sm">
+                    <label className="inline-flex items-center gap-1.5 text-label-sm font-label text-on-surface-variant">
+                      <span>Discount</span>
+                      <span className="relative inline-flex items-center">
+                        <input
+                          type="number"
+                          aria-label="Discount percentage"
+                          min="0"
+                          max="100"
+                          step="0.5"
+                          value={bulkDiscountInput}
+                          onChange={(e) => setBulkDiscountInput(e.target.value)}
+                          className="w-20 pl-2.5 pr-6 py-1 rounded border border-outline-variant bg-surface-container-lowest text-body-sm text-on-surface tabular-nums text-right"
+                        />
+                        <span className="absolute right-2 text-on-surface-variant pointer-events-none">
+                          %
+                        </span>
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedRequestIds(new Set());
+                        setBulkDiscountInput('0');
+                      }}
+                      className="px-gutter-md py-1.5 rounded border border-outline-variant bg-surface-container-lowest text-label-md font-label text-on-surface-variant hover:bg-surface-container-low"
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkApproveOpen(true)}
+                      className="px-gutter-md py-1.5 rounded bg-primary text-on-primary text-label-md font-label hover:bg-primary-container"
+                    >
+                      Approve Selected ({selectedRequests.length})
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
-                {requests.map((req) => (
+                {requests.map((req) => {
+                  const isSelected = selectedRequestIds.has(req.id);
+                  return (
                   <article
                     key={req.id}
-                    className="bg-surface-container-lowest border border-warning/40 rounded-lg p-gutter-xl shadow-sm flex flex-col justify-between gap-gutter-md"
+                    className={`bg-surface-container-lowest border rounded-lg p-gutter-xl shadow-sm flex flex-col justify-between gap-gutter-md transition-colors ${
+                      isSelected ? 'border-secondary ring-1 ring-secondary/30' : 'border-warning/40'
+                    }`}
                   >
                     <header className="flex items-start justify-between gap-gutter-sm">
-                      <div>
-                        <div className="flex items-center gap-gutter-sm flex-wrap">
-                          <h3 className="font-title text-title-md text-on-surface">{req.title}</h3>
-                          <StatusBadge value="requested" />
+                      <label className="flex items-start gap-gutter-sm cursor-pointer min-w-0">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select request ${req.title}`}
+                          checked={isSelected}
+                          onChange={() => toggleRequestSelection(req.id)}
+                          className="mt-1 rounded border-outline-variant text-secondary shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-gutter-sm flex-wrap">
+                            <h3 className="font-title text-title-md text-on-surface">{req.title}</h3>
+                            <StatusBadge value="requested" />
+                          </div>
+                          <p className="text-body-sm text-on-surface-variant mt-0.5">
+                            Priority: {req.priority}
+                          </p>
                         </div>
-                        <p className="text-body-sm text-on-surface-variant mt-0.5">
-                          Priority: {req.priority}
-                        </p>
-                      </div>
-                      <span className="font-label text-label-md text-on-surface-variant tabular-nums">
+                      </label>
+                      <span className="font-label text-label-md text-on-surface-variant tabular-nums shrink-0">
                         {req.estimated_cost ? formatCurrency(req.estimated_cost) : 'Needs pricing'}
                       </span>
                     </header>
@@ -330,7 +526,8 @@ export const FeaturesPage: React.FC = () => {
                       </div>
                     </footer>
                   </article>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}
@@ -358,6 +555,7 @@ export const FeaturesPage: React.FC = () => {
                     <label className="flex items-start gap-gutter-sm cursor-pointer">
                       <input
                         type="checkbox"
+                        aria-label={`Mark ${feat.title} completed`}
                         checked={feat.status === 'completed'}
                         onChange={() => handleToggleFeatureCompleted(feat)}
                         className="mt-1 rounded border-outline-variant text-success"
@@ -585,6 +783,113 @@ export const FeaturesPage: React.FC = () => {
           loadData();
         }}
       />
+
+      <Modal
+        isOpen={bulkApproveOpen}
+        title="Approve Selected Client Requests"
+        subtitle={`${selectedRequests.length} ${selectedRequests.length === 1 ? 'feature' : 'features'} selected`}
+        onClose={() => setBulkApproveOpen(false)}
+      >
+        <form onSubmit={handleBulkApproveSubmit} className="p-gutter-lg sm:p-gutter-xl flex flex-col gap-gutter-md">
+          <ul className="max-h-56 overflow-y-auto divide-y divide-outline-variant border border-outline-variant rounded-lg">
+            {selectedRequests.map((req) => {
+              const orig = Number(req.estimated_cost ?? 0);
+              const discounted = getDiscountedPrice(orig, bulkDiscountPct);
+              const itemSaved = Math.max(0, orig - discounted);
+              return (
+                <li
+                  key={req.id}
+                  className="px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm text-body-sm"
+                >
+                  <span className="text-on-surface font-title truncate">{req.title}</span>
+                  <div className="flex items-center gap-gutter-xs shrink-0 tabular-nums">
+                    {itemSaved >= 0.5 && (
+                      <span className="line-through text-on-surface-variant text-label-sm">
+                        {formatCurrency(orig)}
+                      </span>
+                    )}
+                    <span className="font-title text-on-surface">
+                      {formatCurrency(discounted)}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md items-end">
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-on-surface-variant">
+                Discount on Total (%)
+              </span>
+              <div className="relative flex items-center">
+                <input
+                  type="number"
+                  aria-label="Modal discount percentage"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  value={bulkDiscountInput}
+                  onChange={(e) => setBulkDiscountInput(e.target.value)}
+                  className="w-full pl-gutter-md pr-8 py-gutter-sm rounded border border-outline-variant bg-surface text-body-md tabular-nums"
+                />
+                <span className="absolute right-3 text-on-surface-variant pointer-events-none">
+                  %
+                </span>
+              </div>
+            </label>
+
+            <div className="rounded-lg bg-surface-container-low border border-outline-variant p-gutter-sm flex flex-col gap-0.5 tabular-nums">
+              <div className="flex items-center justify-between text-label-sm text-on-surface-variant">
+                <span>Original Total</span>
+                <span>{formatCurrency(selectedOriginalTotal)}</span>
+              </div>
+              {selectedSavings >= 0.5 && (
+                <div className="flex items-center justify-between text-label-sm text-on-success-container">
+                  <span>Discount ({bulkDiscountPct}%)</span>
+                  <span>−{formatCurrency(selectedSavings)}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between font-title text-title-sm text-primary pt-1 border-t border-outline-variant/60">
+                <span>Final Total</span>
+                <span>{formatCurrency(selectedFinalTotal)}</span>
+              </div>
+            </div>
+          </div>
+
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-label-sm text-on-surface-variant">
+              Developer Notes (optional)
+            </span>
+            <textarea
+              rows={2}
+              value={bulkNotes}
+              onChange={(e) => setBulkNotes(e.target.value)}
+              placeholder="e.g., Bundle discount applied for phase 1"
+              className="px-gutter-md py-gutter-sm rounded border border-outline-variant bg-surface text-body-md"
+            />
+          </label>
+
+          <div className="flex flex-wrap justify-end gap-gutter-sm pt-gutter-sm border-t border-outline-variant">
+            <button
+              type="button"
+              onClick={() => setBulkApproveOpen(false)}
+              className="px-gutter-lg py-gutter-sm rounded border border-outline-variant bg-surface-container-lowest font-label text-label-md"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={bulkSubmitting}
+              className="px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md disabled:opacity-50"
+            >
+              {bulkSubmitting
+                ? 'Approving...'
+                : `Confirm & Approve (${selectedRequests.length})`}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal
         isOpen={Boolean(approvingReq)}

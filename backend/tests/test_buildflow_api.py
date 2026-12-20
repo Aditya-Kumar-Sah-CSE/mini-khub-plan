@@ -1045,3 +1045,70 @@ def test_admin_password_gate_protects_dev_routes_but_keeps_client_links_public(c
     bad_bearer = {"Authorization": f"Bearer {login_resp.json()['token']}x"}
     assert client.get("/api/v1/dashboard", headers=bad_bearer).status_code == 401
 
+
+def test_batch_approve_client_requests_with_percentage_discount(client):
+    proj = _create_sample_project(client, "Batch Discount App")
+    pid = proj["project"]["id"]
+    token = proj["newly_generated_token"]["raw_token"]
+    initial_budget = proj["project"]["total_budget"]
+    initial_default = proj["project"]["default_budget"]
+
+    ws_init = client.get(f"/api/v1/client/{token}").json()
+    core_items = ws_init["default_features_catalog"][0]["items"]
+    it1, it2 = core_items[0], core_items[1]
+    p1, p2 = float(it1["default_price"]), float(it2["default_price"])
+    expected_orig = round(p1 + p2, 2)
+    expected_p1 = round(p1 * 0.8, 2)
+    expected_p2 = round(p2 * 0.8, 2)
+    expected_final = round(expected_p1 + expected_p2, 2)
+    expected_disc = round(expected_orig - expected_final, 2)
+
+    br = client.post(
+        f"/api/v1/client/{token}/requests/batch",
+        json={
+            "items": [
+                {"template_item_id": it1["template_item_id"], "title": it1["title"]},
+                {"template_item_id": it2["template_item_id"], "title": it2["title"]},
+            ]
+        },
+    )
+    assert br.status_code == 201, br.text
+    id1, id2 = [c["id"] for c in br.json()["created"]]
+
+    batch = client.post(
+        f"/api/v1/projects/{pid}/client-requests/approve-batch",
+        json={
+            "request_ids": [id1, id2],
+            "discount_percent": 20,
+            "category_slug": "client_requested",
+            "developer_notes": "Bundle discount",
+        },
+    )
+    assert batch.status_code == 200, batch.text
+    body = batch.json()
+    assert len(body["approved"]) == 2
+    assert body["original_total"] == expected_orig
+    assert body["discount_percent"] == 20.0
+    assert body["discount_amount"] == expected_disc
+    assert body["final_total"] == expected_final
+
+    detail = client.get(f"/api/v1/projects/{pid}").json()
+    assert detail["project"]["default_budget"] == round(initial_default + expected_orig, 2)
+    assert detail["project"]["total_budget"] == round(initial_budget + expected_final, 2)
+
+    ws = client.get(f"/api/v1/client/{token}").json()
+    by_title = {f["title"]: f for f in ws["features"]}
+    assert by_title[it1["title"]]["default_price"] == p1
+    assert by_title[it1["title"]]["custom_price"] == expected_p1
+    assert by_title[it1["title"]]["price"] == expected_p1
+    assert by_title[it2["title"]]["default_price"] == p2
+    assert by_title[it2["title"]]["custom_price"] == expected_p2
+    assert by_title[it2["title"]]["price"] == expected_p2
+
+    # Re-approving same requests returns 409 conflict
+    dup = client.post(
+        f"/api/v1/projects/{pid}/client-requests/approve-batch",
+        json={"request_ids": [id1, id2], "discount_percent": 10},
+    )
+    assert dup.status_code == 409
+

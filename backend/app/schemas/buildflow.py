@@ -393,9 +393,26 @@ class ClientRequestCreate(BaseModel):
 
 class ApproveClientRequestPayload(BaseModel):
     price: Decimal = Field(default=Decimal("0"), ge=0)
+    default_price: Optional[Decimal] = Field(default=None, ge=0)
     category_slug: str = Field(default="client_requested", max_length=60)
     target_date: Optional[date] = None
     developer_notes: Optional[str] = Field(None, max_length=1000)
+
+
+class BatchApproveClientRequestsPayload(BaseModel):
+    request_ids: list[int] = Field(..., min_length=1, max_length=200)
+    discount_percent: Decimal = Field(default=Decimal("0"), ge=0, le=100)
+    category_slug: str = Field(default="client_requested", max_length=60)
+    developer_notes: Optional[str] = Field(None, max_length=1000)
+
+
+class BatchApproveClientRequestsResponse(BaseModel):
+    approved: list[ClientRequestResponse] = Field(default_factory=list)
+    skipped_ids: list[int] = Field(default_factory=list)
+    original_total: float = 0.0
+    discount_percent: float = 0.0
+    discount_amount: float = 0.0
+    final_total: float = 0.0
 
 
 class RejectClientRequestPayload(BaseModel):

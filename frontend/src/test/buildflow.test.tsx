@@ -437,11 +437,89 @@ describe('BuildFlow Component & API Integration Tests', () => {
     await user.click(screen.getByRole('button', { name: 'Approve Feature' }));
     await waitFor(() => expect(approveSpy).toHaveBeenCalledTimes(1));
 
-    const checkbox = screen.getByRole('checkbox');
+    const checkbox = await screen.findByRole('checkbox', {
+      name: 'Mark Homepage & Hero completed',
+    });
     await user.click(checkbox);
     await waitFor(() =>
       expect(updateFeatSpy).toHaveBeenCalledWith(10, { status: 'completed' })
     );
+  });
+
+  it('FeaturesPage supports Select All and batch approval with percentage discount', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'getProjects').mockResolvedValue({ items: [sampleProject], total: 1 });
+    vi.spyOn(apiClient, 'getFeatures').mockResolvedValue([sampleFeature]);
+    vi.spyOn(apiClient, 'getClientRequests').mockResolvedValue([
+      {
+        id: 5,
+        project_id: 1,
+        title: 'Login / Logout',
+        description: 'Auth flow',
+        priority: 'high',
+        estimated_cost: 1500,
+        suggested_deadline: null,
+        status: 'requested',
+        converted_feature_id: null,
+        developer_notes: null,
+        created_at: '2026-12-20T10:00:00',
+        updated_at: '2026-12-20T10:00:00',
+      },
+      {
+        id: 6,
+        project_id: 1,
+        title: 'User Authentication',
+        description: 'Protected routes',
+        priority: 'critical',
+        estimated_cost: 3000,
+        suggested_deadline: null,
+        status: 'requested',
+        converted_feature_id: null,
+        developer_notes: null,
+        created_at: '2026-12-20T10:01:00',
+        updated_at: '2026-12-20T10:01:00',
+      },
+    ]);
+    const batchSpy = vi.spyOn(apiClient, 'approveClientRequestsBatch').mockResolvedValue({
+      approved: [],
+      skipped_ids: [],
+      original_total: 4500,
+      discount_percent: 10,
+      discount_amount: 450,
+      final_total: 4050,
+    });
+
+    render(
+      <MemoryRouter>
+        <FeaturesPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Login / Logout')).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Select all client requests' }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(screen.getByText('₹4,500')).toBeInTheDocument();
+
+    const pctInput = screen.getByLabelText('Discount percentage');
+    await user.clear(pctInput);
+    await user.type(pctInput, '10');
+    expect(screen.getByText('₹4,050')).toBeInTheDocument();
+    expect(screen.getByText(/Save ₹450 \(10% off\)/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Approve Selected (2)' }));
+    const dialog = screen.getByRole('dialog', { name: 'Approve Selected Client Requests' });
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm & Approve (2)' }));
+
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
+    expect(batchSpy).toHaveBeenCalledWith(1, {
+      request_ids: [5, 6],
+      discount_percent: 10,
+      category_slug: 'client_requested',
+      developer_notes: undefined,
+    });
+    expect(
+      await screen.findByText('Approved 2 client requests with 10% discount.')
+    ).toBeInTheDocument();
   });
 
   it('TasksPage renders Kanban/List/Calendar views and switches cleanly', async () => {

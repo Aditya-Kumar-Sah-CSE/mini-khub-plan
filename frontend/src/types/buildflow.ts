@@ -364,6 +364,15 @@ export interface ClientBatchRequestResponse {
   total_estimated_cost: number;
 }
 
+export interface BatchApproveClientRequestsResponse {
+  approved: ClientRequestItem[];
+  skipped_ids: number[];
+  original_total: number;
+  discount_percent: number;
+  discount_amount: number;
+  final_total: number;
+}
+
 export interface DashboardData {
   total_projects: number;
   active_projects: number;

@@ -1,5 +1,6 @@
 import type {
   ActivityLogItem,
+  BatchApproveClientRequestsResponse,
   ClientBatchRequestResponse,
   ClientRequestItem,
   ClientWorkspaceData,
@@ -451,10 +452,31 @@ export const apiClient = {
   approveClientRequest(
     projectId: number,
     requestId: number,
-    payload: { price: number; category_slug?: string; target_date?: string | null; developer_notes?: string }
+    payload: {
+      price: number;
+      default_price?: number;
+      category_slug?: string;
+      target_date?: string | null;
+      developer_notes?: string;
+    }
   ): Promise<ClientRequestItem> {
     return requestJson<ClientRequestItem>(
       `/projects/${projectId}/client-requests/${requestId}/approve`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+  },
+
+  approveClientRequestsBatch(
+    projectId: number,
+    payload: {
+      request_ids: number[];
+      discount_percent: number;
+      category_slug?: string;
+      developer_notes?: string;
+    }
+  ): Promise<BatchApproveClientRequestsResponse> {
+    return requestJson<BatchApproveClientRequestsResponse>(
+      `/projects/${projectId}/client-requests/approve-batch`,
       { method: 'POST', body: JSON.stringify(payload) }
     );
   },

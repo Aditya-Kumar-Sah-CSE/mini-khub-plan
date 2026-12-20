@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc
@@ -9,6 +9,8 @@ from app.models.client_portal import ClientRequest
 from app.models.feature import FeatureCategory, ProjectFeature
 from app.schemas.buildflow import (
     ApproveClientRequestPayload,
+    BatchApproveClientRequestsPayload,
+    BatchApproveClientRequestsResponse,
     ClientRequestResponse,
     FeatureBatchCreate,
     FeatureCategoryResponse,
@@ -322,6 +324,138 @@ def list_client_requests(project_id: int, db: Session = Depends(get_db)):
 
 
 @router.post(
+    "/projects/{project_id}/client-requests/approve-batch",
+    response_model=BatchApproveClientRequestsResponse,
+)
+def approve_client_requests_batch(
+    project_id: int,
+    payload: BatchApproveClientRequestsPayload,
+    db: Session = Depends(get_db),
+):
+    project = get_project_or_404(db, project_id)
+    unique_ids = list(dict.fromkeys(payload.request_ids))
+    rows = (
+        db.query(ClientRequest)
+        .filter(
+            ClientRequest.project_id == project_id,
+            ClientRequest.id.in_(unique_ids),
+        )
+        .all()
+    )
+    row_by_id = {r.id: r for r in rows}
+    if not row_by_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No matching client requests found",
+        )
+
+    cat = get_category_by_slug(db, payload.category_slug)
+    discount_pct = Decimal(str(payload.discount_percent or 0))
+    multiplier = (Decimal("100") - discount_pct) / Decimal("100")
+
+    approved_rows: list[ClientRequest] = []
+    skipped_ids: list[int] = []
+    original_total = Decimal("0.00")
+    final_total = Decimal("0.00")
+
+    for req_id in unique_ids:
+        req = row_by_id.get(req_id)
+        if req is None or req.status == "approved":
+            skipped_ids.append(req_id)
+            continue
+
+        orig_price = Decimal(str(req.estimated_cost or 0)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        final_price = (orig_price * multiplier).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        has_discount = discount_pct > 0 and orig_price > 0 and final_price != orig_price
+
+        feature = ProjectFeature(
+            project_id=project.id,
+            category_id=cat.id if cat else None,
+            group_name="Client Requested",
+            title=req.title,
+            description=req.description,
+            status="not_started",
+            priority=req.priority,
+            default_price=orig_price,
+            custom_price=final_price if has_discount else None,
+            quantity=1,
+            estimated_days=Decimal("1"),
+            price=final_price,
+            is_client_requested=True,
+            target_date=req.suggested_deadline,
+        )
+        db.add(feature)
+        db.flush()
+
+        req.status = "approved"
+        req.estimated_cost = final_price
+        req.converted_feature_id = feature.id
+        if payload.developer_notes:
+            req.developer_notes = payload.developer_notes
+
+        approved_rows.append(req)
+        original_total += orig_price
+        final_total += final_price
+
+    if not approved_rows:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="All selected requests are already approved or missing",
+        )
+
+    old_total = Decimal(str(project.total_budget or 0))
+    discount_amount = (original_total - final_total).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    project.default_budget = Decimal(str(project.default_budget or 0)) + original_total
+    project.negotiated_budget = Decimal(str(project.negotiated_budget or 0)) + final_total
+    project.total_budget = old_total + final_total
+
+    pct_label = f"{float(discount_pct):g}% discount" if discount_pct > 0 else "standard price"
+    log_pricing_change(
+        db,
+        project_id=project.id,
+        change_type="client_request_batch_approved",
+        field_name="total_budget",
+        old_value=f"{float(old_total):.2f}",
+        new_value=f"{float(project.total_budget):.2f}",
+        reason=f"Batch approved {len(approved_rows)} client requests ({pct_label})",
+    )
+    log_activity(
+        db,
+        project_id=project.id,
+        event_type="client_request",
+        title=f"Approved {len(approved_rows)} client requests",
+        description=(
+            f"Added to project features at {project.currency} {float(final_total):,.0f}"
+            + (
+                f" (was {project.currency} {float(original_total):,.0f}, {float(discount_pct):g}% off)"
+                if discount_pct > 0 and discount_amount > 0
+                else ""
+            )
+        ),
+        entity_type="project",
+        entity_id=project.id,
+    )
+    db.commit()
+    for r in approved_rows:
+        db.refresh(r)
+
+    return BatchApproveClientRequestsResponse(
+        approved=[serialize_client_request(r) for r in approved_rows],
+        skipped_ids=skipped_ids,
+        original_total=float(original_total),
+        discount_percent=float(discount_pct),
+        discount_amount=float(discount_amount),
+        final_total=float(final_total),
+    )
+
+
+@router.post(
     "/projects/{project_id}/client-requests/{request_id}/approve",
     response_model=ClientRequestResponse,
 )
@@ -343,6 +477,21 @@ def approve_client_request(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Request already approved")
 
     cat = get_category_by_slug(db, payload.category_slug)
+    approved_price = Decimal(str(payload.price)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    if payload.default_price is not None:
+        original_price = Decimal(str(payload.default_price)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    elif req.estimated_cost is not None and Decimal(str(req.estimated_cost)) > 0:
+        original_price = Decimal(str(req.estimated_cost)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    else:
+        original_price = approved_price
+    has_custom_price = approved_price != original_price
+
     feature = ProjectFeature(
         project_id=project.id,
         category_id=cat.id if cat else None,
@@ -351,11 +500,11 @@ def approve_client_request(
         description=req.description,
         status="not_started",
         priority=req.priority,
-        default_price=payload.price,
-        custom_price=payload.price,
+        default_price=original_price,
+        custom_price=approved_price if has_custom_price else None,
         quantity=1,
         estimated_days=Decimal("1"),
-        price=payload.price,
+        price=approved_price,
         is_client_requested=True,
         target_date=payload.target_date or req.suggested_deadline,
     )
@@ -363,13 +512,12 @@ def approve_client_request(
     db.flush()
 
     req.status = "approved"
-    req.estimated_cost = payload.price
+    req.estimated_cost = approved_price
     req.converted_feature_id = feature.id
     req.developer_notes = payload.developer_notes
 
     old_total = Decimal(str(project.total_budget or 0))
-    approved_price = Decimal(str(payload.price))
-    project.default_budget = Decimal(str(project.default_budget or 0)) + approved_price
+    project.default_budget = Decimal(str(project.default_budget or 0)) + original_price
     project.negotiated_budget = Decimal(str(project.negotiated_budget or 0)) + approved_price
     project.total_budget = old_total + approved_price
     log_pricing_change(
