@@ -49,7 +49,7 @@ export const ClientWorkspacePage: React.FC = () => {
 
   const [viewingInvoice, setViewingInvoice] = useState<InvoiceRecord | null>(null);
   const [catalogSearch, setCatalogSearch] = useState('');
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [openCatalogSlug, setOpenCatalogSlug] = useState<string | null | undefined>(undefined);
   const requestSectionRef = useRef<HTMLElement>(null);
 
   const loadWorkspace = useCallback(async () => {
@@ -360,34 +360,10 @@ export const ClientWorkspacePage: React.FC = () => {
                       className="w-full pl-8 pr-3 py-1.5 rounded border border-outline-variant bg-surface-container-lowest text-body-sm focus:border-secondary focus:outline-none"
                     />
                   </div>
-                  <div className="flex items-center gap-gutter-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next: Record<string, boolean> = {};
-                        for (const g of catalogGroups) next[g.slug] = true;
-                        setExpandedGroups(next);
-                      }}
-                      className="px-2 py-1 rounded border border-outline-variant bg-surface-container-lowest text-label-sm font-label hover:bg-surface-container-low"
-                    >
-                      Expand All
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next: Record<string, boolean> = {};
-                        for (const g of catalogGroups) next[g.slug] = false;
-                        setExpandedGroups(next);
-                      }}
-                      className="px-2 py-1 rounded border border-outline-variant bg-surface-container-lowest text-label-sm font-label hover:bg-surface-container-low"
-                    >
-                      Collapse All
-                    </button>
-                  </div>
                 </div>
 
                 <div className="p-gutter-lg sm:p-gutter-xl flex flex-col gap-gutter-sm">
-                  {catalogGroups.map((group, idx) => {
+                  {catalogGroups.map((group) => {
                     const term = catalogSearch.trim().toLowerCase();
                     const visibleItems = term
                       ? group.items.filter(
@@ -398,11 +374,11 @@ export const ClientWorkspacePage: React.FC = () => {
                       : group.items;
                     if (term && visibleItems.length === 0) return null;
 
-                    const isExpanded = term
-                      ? true
-                      : expandedGroups[group.slug] !== undefined
-                      ? expandedGroups[group.slug]
-                      : group.is_core || idx === 0;
+                    const defaultOpenSlug =
+                      (catalogGroups.find((g) => g.is_core) ?? catalogGroups[0])?.slug ?? null;
+                    const activeSlug =
+                      openCatalogSlug === undefined ? defaultOpenSlug : openCatalogSlug;
+                    const isExpanded = term ? true : activeSlug === group.slug;
                     const groupTotal = group.items.reduce(
                       (acc, it) => acc + Number(it.default_price ?? 0),
                       0
@@ -420,11 +396,12 @@ export const ClientWorkspacePage: React.FC = () => {
                       >
                         <button
                           type="button"
+                          aria-expanded={isExpanded}
                           onClick={() =>
-                            setExpandedGroups((prev) => ({
-                              ...prev,
-                              [group.slug]: !isExpanded,
-                            }))
+                            setOpenCatalogSlug((prev) => {
+                              const current = prev === undefined ? defaultOpenSlug : prev;
+                              return current === group.slug ? null : group.slug;
+                            })
                           }
                           className="w-full px-gutter-md py-gutter-sm bg-surface-container-low/60 flex items-center justify-between gap-gutter-sm text-left hover:bg-surface-container-low"
                         >

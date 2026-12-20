@@ -95,12 +95,11 @@ function matchTemplateForProject(
 function hydrateChecklist(
   tpl: FeatureTemplateDetail,
   existingTitles: Set<string>
-): { groups: ChecklistGroup[]; items: ChecklistItem[]; collapsed: Record<string, boolean> } {
+): { groups: ChecklistGroup[]; items: ChecklistItem[]; defaultOpenGroupId: string | null } {
   const groups: ChecklistGroup[] = [];
   const items: ChecklistItem[] = [];
-  const collapsed: Record<string, boolean> = {};
 
-  tpl.groups.forEach((g, idx) => {
+  tpl.groups.forEach((g) => {
     const groupLocalId = `chk_grp_${g.id ?? g.slug}`;
     groups.push({
       localId: groupLocalId,
@@ -108,7 +107,6 @@ function hydrateChecklist(
       name: g.name,
       isCore: Boolean(g.is_core),
     });
-    collapsed[groupLocalId] = !g.is_core && idx > 0;
 
     g.items.forEach((it) => {
       const alreadyAdded = existingTitles.has(it.title.trim().toLowerCase());
@@ -130,7 +128,8 @@ function hydrateChecklist(
     });
   });
 
-  return { groups, items, collapsed };
+  const defaultOpen = groups.find((g) => g.isCore) ?? groups[0] ?? null;
+  return { groups, items, defaultOpenGroupId: defaultOpen ? defaultOpen.localId : null };
 }
 
 interface FeatureTemplateChecklistProps {
@@ -160,7 +159,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
   const [existingTitles, setExistingTitles] = useState<Set<string>>(() => new Set());
   const [groups, setGroups] = useState<ChecklistGroup[]>([]);
   const [items, setItems] = useState<ChecklistItem[]>([]);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [openGroupId, setOpenGroupId] = useState<string | null>(null);
   const [featureSearch, setFeatureSearch] = useState('');
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
   const [addToBudget, setAddToBudget] = useState(true);
@@ -198,7 +197,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
           const hydrated = hydrateChecklist(detail, titleSet);
           setGroups(hydrated.groups);
           setItems(hydrated.items);
-          setCollapsedGroups(hydrated.collapsed);
+          setOpenGroupId(hydrated.defaultOpenGroupId);
           setPriceDrafts({});
         } else {
           setGroups([]);
@@ -231,7 +230,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
       const hydrated = hydrateChecklist(detail, existingTitles);
       setGroups(hydrated.groups);
       setItems(hydrated.items);
-      setCollapsedGroups(hydrated.collapsed);
+      setOpenGroupId(hydrated.defaultOpenGroupId);
       setPriceDrafts({});
       setFeatureSearch('');
     } catch (err) {
@@ -246,7 +245,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
     const hydrated = hydrateChecklist(templateDetail, existingTitles);
     setGroups(hydrated.groups);
     setItems(hydrated.items);
-    setCollapsedGroups(hydrated.collapsed);
+    setOpenGroupId(hydrated.defaultOpenGroupId);
     setPriceDrafts({});
     setFeatureSearch('');
   };
@@ -492,7 +491,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
               (acc, i) => acc + (i.estimatedDays || 0) * (i.quantity || 1),
               0
             );
-            const isCollapsed = term ? false : Boolean(collapsedGroups[grp.localId]);
+            const isCollapsed = term ? false : openGroupId !== grp.localId;
 
             return (
               <div
@@ -511,11 +510,11 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
                     />
                     <button
                       type="button"
+                      aria-expanded={!isCollapsed}
                       onClick={() =>
-                        setCollapsedGroups((prev) => ({
-                          ...prev,
-                          [grp.localId]: !prev[grp.localId],
-                        }))
+                        setOpenGroupId((prev) =>
+                          prev === grp.localId ? null : grp.localId
+                        )
                       }
                       className="flex items-center gap-1.5 text-left min-w-0"
                     >

@@ -107,7 +107,7 @@ const CreateProjectModalInner: React.FC<{
   // Step 3: Groups & Features State (Project-specific copy; never mutates template!)
   const [groups, setGroups] = useState<DraftFeatureGroup[]>([]);
   const [items, setItems] = useState<DraftFeatureItem[]>([]);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [openGroupId, setOpenGroupId] = useState<string | null>(null);
   const [featureSearch, setFeatureSearch] = useState('');
 
   // Step 4: Pricing & Negotiation Mode
@@ -167,12 +167,9 @@ const CreateProjectModalInner: React.FC<{
     const hydrated = hydrateFromTemplate(tpl);
     setGroups(hydrated.groups);
     setItems(hydrated.items);
-    // Keep core group expanded and collapse secondary groups initially for crisp scannability
-    const initialCollapsed: Record<string, boolean> = {};
-    hydrated.groups.forEach((g, idx) => {
-      initialCollapsed[g.localId] = !g.isCore && idx > 1;
-    });
-    setCollapsedGroups(initialCollapsed);
+    // Single-open accordion: open the Core/first group by default
+    const defaultOpen = hydrated.groups.find((g) => g.isCore) ?? hydrated.groups[0] ?? null;
+    setOpenGroupId(defaultOpen ? defaultOpen.localId : null);
     setFeatureSearch('');
     setPriceDrafts({});
     syncMilestonesToBudget(
@@ -245,11 +242,8 @@ const CreateProjectModalInner: React.FC<{
     const hydrated = hydrateFromTemplate(selectedTemplate);
     setGroups(hydrated.groups);
     setItems(hydrated.items);
-    const initialCollapsed: Record<string, boolean> = {};
-    hydrated.groups.forEach((g, idx) => {
-      initialCollapsed[g.localId] = !g.isCore && idx > 1;
-    });
-    setCollapsedGroups(initialCollapsed);
+    const defaultOpen = hydrated.groups.find((g) => g.isCore) ?? hydrated.groups[0] ?? null;
+    setOpenGroupId(defaultOpen ? defaultOpen.localId : null);
     setFeatureSearch('');
     setPriceDrafts({});
     syncMilestonesToBudget(hydrated.groups, hydrated.items, pricingMode, '0', '0');
@@ -384,7 +378,7 @@ const CreateProjectModalInner: React.FC<{
       },
     ]);
     setFeatGroupId(localId);
-    setCollapsedGroups((prev) => ({ ...prev, [localId]: false }));
+    setOpenGroupId(localId);
     setNewGroupName('');
     setShowAddGroup(false);
   };
@@ -491,7 +485,7 @@ const CreateProjectModalInner: React.FC<{
       ];
       setItems(nextItems);
       syncMilestonesToBudget(nextGroups, nextItems, pricingMode, discountInput, otherChargesInput);
-      setCollapsedGroups((prev) => ({ ...prev, [targetGroupId]: false }));
+      setOpenGroupId(targetGroupId);
     }
 
     setShowFeatureForm(false);
@@ -1213,7 +1207,7 @@ const CreateProjectModalInner: React.FC<{
                   );
                   const isCollapsed = featureSearch.trim()
                     ? false
-                    : Boolean(collapsedGroups[grp.localId]);
+                    : openGroupId !== grp.localId;
 
                   return (
                     <div
@@ -1231,11 +1225,11 @@ const CreateProjectModalInner: React.FC<{
                           />
                           <button
                             type="button"
+                            aria-expanded={!isCollapsed}
                             onClick={() =>
-                              setCollapsedGroups((prev) => ({
-                                ...prev,
-                                [grp.localId]: !prev[grp.localId],
-                              }))
+                              setOpenGroupId((prev) =>
+                                prev === grp.localId ? null : grp.localId
+                              )
                             }
                             className="flex items-center gap-1.5 text-left min-w-0"
                           >

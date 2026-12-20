@@ -290,6 +290,10 @@ describe('BuildFlow Component & API Integration Tests', () => {
     await user.click(screen.getByRole('button', { name: /Create Project ·/i }));
     expect(screen.getByText('Application name is required.')).toBeInTheDocument();
 
+    // Expand Shopping Experience accordion -> auto-closes Core Setup
+    await user.click(screen.getByRole('button', { name: 'Shopping Experience' }));
+    expect(screen.queryByText('Project Architecture')).not.toBeInTheDocument();
+
     // Select Payment Integration (10,000) and Wishlist (3,500) -> 38,500
     await user.click(screen.getByRole('checkbox', { name: /Payment Integration/i }));
     await user.click(screen.getByRole('checkbox', { name: /Wishlist/i }));
@@ -759,8 +763,9 @@ describe('BuildFlow Component & API Integration Tests', () => {
       'true'
     );
 
-    // Expand Shopping Experience group and select Wishlist (₹3,500) -> 2 selected (₹28,500)
+    // Expand Shopping Experience accordion -> auto-closes Core Setup, select Wishlist (₹3,500) -> 2 selected (₹28,500)
     await user.click(screen.getByRole('button', { name: /Shopping Experience/i }));
+    expect(screen.queryByText('Project Architecture')).not.toBeInTheDocument();
     await user.click(screen.getByRole('checkbox', { name: /Wishlist/i }));
     await user.click(screen.getByRole('button', { name: /Add Selected \(2\)/i }));
 
