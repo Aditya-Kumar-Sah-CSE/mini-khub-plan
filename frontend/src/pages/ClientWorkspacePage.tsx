@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ClientFeaturesSection } from '../components/client/ClientFeaturesSection';
 import { ClientIdeaSection } from '../components/client/ClientIdeaSection';
+import { ClientInstallAppButton } from '../components/client/ClientInstallAppButton';
 import { ErrorBanner, LoadingSkeleton, ToastBanner } from '../components/common/FeedbackStates';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { apiClient } from '../services/apiClient';
@@ -48,6 +49,30 @@ export const ClientWorkspacePage: React.FC = () => {
       }
     };
   }, []);
+
+  // Remember this private client URL so an installed PWA launches straight back here
+  useEffect(() => {
+    if (!token) return;
+    try {
+      window.localStorage.setItem('buildflow_client_pwa_path', `/client/project/${token}`);
+    } catch {
+      // Ignore storage quota/privacy mode errors
+    }
+  }, [token]);
+
+  // Personalize app title when client installs or switches to home screen
+  useEffect(() => {
+    if (!data?.project_name) return;
+    const prevTitle = document.title;
+    document.title = `${data.project_name} — BuildFlow`;
+    const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]') as HTMLMetaElement | null;
+    const prevAppleTitle = appleTitle?.content ?? null;
+    if (appleTitle) appleTitle.content = data.project_name.slice(0, 24);
+    return () => {
+      document.title = prevTitle;
+      if (appleTitle && prevAppleTitle !== null) appleTitle.content = prevAppleTitle;
+    };
+  }, [data?.project_name]);
 
   const loadWorkspace = useCallback(async () => {
     if (!token) return;
@@ -117,7 +142,8 @@ export const ClientWorkspacePage: React.FC = () => {
           </span>
         </div>
 
-        <div className="flex items-center gap-gutter-md">
+        <div className="flex items-center gap-gutter-sm sm:gap-gutter-md shrink-0">
+          <ClientInstallAppButton projectName={data?.project_name} />
           <span className="hidden md:inline-flex items-center gap-1.5 font-mono text-mono-sm text-on-surface-variant bg-surface-container-low px-gutter-md py-1 rounded border border-outline-variant">
             <Link2 className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
             /client/project/{token?.slice(0, 10)}...

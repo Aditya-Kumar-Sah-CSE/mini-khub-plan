@@ -621,6 +621,10 @@ describe('BuildFlow Component & API Integration Tests', () => {
 
     expect(await screen.findByText('NovaMart E-Commerce')).toBeInTheDocument();
     expect(screen.getByText('78%')).toBeInTheDocument();
+    expect(window.localStorage.getItem('buildflow_client_pwa_path')).toBe(
+      '/client/project/bf_test_token'
+    );
+    expect(screen.getByRole('button', { name: /Install App/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /IDEA/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /FEATURES/i })).toBeInTheDocument();
 

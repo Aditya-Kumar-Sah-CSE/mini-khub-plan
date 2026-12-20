@@ -1,7 +1,26 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { ErrorBoundary, LoadingSkeleton } from './components/common/FeedbackStates';
 import { DashboardPage } from './pages/DashboardPage';
+
+const HomeOrClientPwa: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  let redirectPath: string | null = null;
+  if (searchParams.get('source') === 'pwa') {
+    try {
+      const saved = window.localStorage.getItem('buildflow_client_pwa_path');
+      if (saved && saved.startsWith('/client/project/')) {
+        redirectPath = saved;
+      }
+    } catch {
+      // Fall back to dashboard if storage is unavailable
+    }
+  }
+  if (redirectPath) {
+    return <Navigate to={redirectPath} replace />;
+  }
+  return <DashboardPage />;
+};
 
 const ProjectsPage = lazy(() =>
   import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage }))
@@ -44,7 +63,7 @@ export function AppRoutes() {
   return (
     <Suspense fallback={<RouteFallback />}>
       <Routes>
-        <Route path="/" element={<DashboardPage />} />
+        <Route path="/" element={<HomeOrClientPwa />} />
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/projects/new" element={<CreateProjectPage />} />
         <Route path="/projects/:projectId" element={<ProjectOverviewPage />} />
