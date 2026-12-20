@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { ListChecks, PlusCircle, RotateCcw } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
 import type {
   FeatureStatus,
@@ -9,6 +9,7 @@ import type {
 } from '../../types/buildflow';
 import { extractErrorMessage, formatCurrency } from '../../utils/format';
 import { Modal } from '../common/Modal';
+import { FeatureTemplateChecklist } from './FeatureTemplateChecklist';
 
 interface FeatureFormModalProps {
   isOpen: boolean;
@@ -381,6 +382,94 @@ const FeatureFormInner: React.FC<Omit<FeatureFormModalProps, 'isOpen'>> = ({
   );
 };
 
+const FeatureModalBody: React.FC<Omit<FeatureFormModalProps, 'isOpen'>> = ({
+  projects,
+  defaultProjectId,
+  initialFeature,
+  onClose,
+  onSaved,
+}) => {
+  const [mode, setMode] = useState<'checklist' | 'single'>(initialFeature ? 'single' : 'checklist');
+  const [sharedProjectId, setSharedProjectId] = useState<string>(
+    initialFeature?.project_id
+      ? String(initialFeature.project_id)
+      : defaultProjectId
+      ? String(defaultProjectId)
+      : projects[0]
+      ? String(projects[0].id)
+      : ''
+  );
+
+  if (initialFeature) {
+    return (
+      <FeatureFormInner
+        projects={projects}
+        defaultProjectId={defaultProjectId}
+        initialFeature={initialFeature}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+  }
+
+  return (
+    <div className="flex flex-col">
+      <div
+        role="tablist"
+        aria-label="Add feature mode"
+        className="px-gutter-xl pt-gutter-md border-b border-outline-variant bg-surface-container-low/40 flex items-center gap-gutter-sm"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'checklist'}
+          onClick={() => setMode('checklist')}
+          className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm border-b-2 font-label text-label-md transition-colors ${
+            mode === 'checklist'
+              ? 'border-secondary text-secondary'
+              : 'border-transparent text-on-surface-variant hover:text-on-surface'
+          }`}
+        >
+          <ListChecks className="w-4 h-4" aria-hidden="true" />
+          Feature Template Checklist
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'single'}
+          onClick={() => setMode('single')}
+          className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm border-b-2 font-label text-label-md transition-colors ${
+            mode === 'single'
+              ? 'border-secondary text-secondary'
+              : 'border-transparent text-on-surface-variant hover:text-on-surface'
+          }`}
+        >
+          <PlusCircle className="w-4 h-4" aria-hidden="true" />
+          Single / Custom Feature
+        </button>
+      </div>
+
+      {mode === 'checklist' ? (
+        <FeatureTemplateChecklist
+          projects={projects}
+          projectId={sharedProjectId}
+          onProjectChange={setSharedProjectId}
+          onClose={onClose}
+          onSaved={onSaved}
+        />
+      ) : (
+        <FeatureFormInner
+          projects={projects}
+          defaultProjectId={sharedProjectId ? Number(sharedProjectId) : defaultProjectId}
+          initialFeature={null}
+          onClose={onClose}
+          onSaved={onSaved}
+        />
+      )}
+    </div>
+  );
+};
+
 export const FeatureFormModal: React.FC<FeatureFormModalProps> = ({
   isOpen,
   initialFeature,
@@ -391,9 +480,15 @@ export const FeatureFormModal: React.FC<FeatureFormModalProps> = ({
   <Modal
     isOpen={isOpen}
     title={initialFeature ? 'Edit Feature' : 'Add Project Feature'}
+    subtitle={
+      initialFeature
+        ? 'Update scope, negotiated pricing, or status.'
+        : 'Pick multiple features from industry templates or add a custom feature.'
+    }
+    maxWidthClass={initialFeature ? 'max-w-2xl' : 'max-w-4xl'}
     onClose={onClose}
   >
-    <FeatureFormInner
+    <FeatureModalBody
       key={`${initialFeature?.id ?? 'new'}-${defaultProjectId ?? 'none'}-${isOpen ? 'open' : 'closed'}`}
       initialFeature={initialFeature}
       defaultProjectId={defaultProjectId}

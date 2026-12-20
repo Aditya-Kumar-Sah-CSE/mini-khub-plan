@@ -10,6 +10,7 @@ from app.models.feature import FeatureCategory, ProjectFeature
 from app.schemas.buildflow import (
     ApproveClientRequestPayload,
     ClientRequestResponse,
+    FeatureBatchCreate,
     FeatureCategoryResponse,
     FeatureCreate,
     FeatureResponse,
@@ -121,6 +122,99 @@ def create_feature(project_id: int, payload: FeatureCreate, db: Session = Depend
     db.commit()
     db.refresh(feature)
     return serialize_feature(feature)
+
+
+@router.post(
+    "/projects/{project_id}/features/batch",
+    response_model=list[FeatureResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+def create_features_batch(
+    project_id: int, payload: FeatureBatchCreate, db: Session = Depends(get_db)
+):
+    project = get_project_or_404(db, project_id)
+    created: list[ProjectFeature] = []
+    added_default_total = Decimal("0")
+    added_final_total = Decimal("0")
+
+    for item in payload.features:
+        cat = get_category_by_slug(db, item.category_slug)
+        qty = int(item.quantity or 1)
+        def_price = (
+            Decimal(str(item.default_price))
+            if item.default_price is not None
+            else Decimal(str(item.price))
+        )
+        cust_price = Decimal(str(item.custom_price)) if item.custom_price is not None else None
+        unit_price = cust_price if cust_price is not None else def_price
+        final_price = unit_price * qty
+
+        feature = ProjectFeature(
+            project_id=project.id,
+            category_id=cat.id if cat else None,
+            group_name=item.group_name,
+            title=item.title.strip(),
+            description=item.description,
+            status=item.status,
+            priority=item.priority,
+            default_price=def_price,
+            custom_price=cust_price,
+            quantity=qty,
+            estimated_days=item.estimated_days,
+            price=final_price,
+            is_required=item.is_required,
+            is_custom=item.is_custom,
+            assignee_name=item.assignee_name,
+            target_date=item.target_date,
+            completed_at=utcnow_naive() if item.status == "completed" else None,
+        )
+        db.add(feature)
+        db.flush()
+        created.append(feature)
+        added_default_total += def_price * qty
+        added_final_total += final_price
+
+        log_pricing_change(
+            db,
+            project_id=project.id,
+            feature_id=feature.id,
+            change_type="feature_added",
+            field_name="price",
+            old_value="0.00",
+            new_value=f"{float(final_price):.2f}",
+            reason=f"Added from template checklist: {feature.title}",
+        )
+
+    if payload.add_to_project_budget and (added_final_total != 0 or added_default_total != 0):
+        old_total = Decimal(str(project.total_budget or 0))
+        project.default_budget = Decimal(str(project.default_budget or 0)) + added_default_total
+        project.negotiated_budget = Decimal(str(project.negotiated_budget or 0)) + added_final_total
+        project.total_budget = old_total + added_final_total
+        if added_final_total != 0:
+            log_pricing_change(
+                db,
+                project_id=project.id,
+                feature_id=None,
+                change_type="budget_updated",
+                field_name="total_budget",
+                old_value=f"{float(old_total):.2f}",
+                new_value=f"{float(project.total_budget):.2f}",
+                reason=f"Added {len(created)} features from template checklist",
+            )
+
+    log_activity(
+        db,
+        project_id=project.id,
+        event_type="feature",
+        title=f"Added {len(created)} feature{'s' if len(created) != 1 else ''} from checklist",
+        description=f"Total added value: {project.currency} {float(added_final_total):,.0f}",
+        entity_type="project",
+        entity_id=project.id,
+    )
+    db.commit()
+    for f in created:
+        db.refresh(f)
+    return [serialize_feature(f) for f in created]
 
 
 @router.patch("/features/{feature_id}", response_model=FeatureResponse)

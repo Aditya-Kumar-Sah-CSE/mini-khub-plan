@@ -1,21 +1,30 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Circle,
   Disc,
   Layers,
   Link2,
   MessageSquare,
   Plus,
+  Search,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import { ErrorBanner, LoadingSkeleton, ToastBanner } from '../components/common/FeedbackStates';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { InvoiceModal } from '../components/payments/PaymentModals';
 import { apiClient } from '../services/apiClient';
-import type { ClientWorkspaceData, InvoiceRecord, PriorityLevel } from '../types/buildflow';
+import type {
+  ClientTemplateItem,
+  ClientWorkspaceData,
+  InvoiceRecord,
+  PriorityLevel,
+} from '../types/buildflow';
 import { extractErrorMessage, formatCurrency, formatShortDate } from '../utils/format';
 
 export const ClientWorkspacePage: React.FC = () => {
@@ -39,6 +48,9 @@ export const ClientWorkspacePage: React.FC = () => {
   const [fbSubmitting, setFbSubmitting] = useState(false);
 
   const [viewingInvoice, setViewingInvoice] = useState<InvoiceRecord | null>(null);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const requestSectionRef = useRef<HTMLElement>(null);
 
   const loadWorkspace = useCallback(async () => {
     if (!token) return;
@@ -119,6 +131,31 @@ export const ClientWorkspacePage: React.FC = () => {
     } finally {
       setFbSubmitting(false);
     }
+  };
+
+  const catalogGroups = useMemo(
+    () => data?.default_features_catalog ?? [],
+    [data?.default_features_catalog]
+  );
+
+  const catalogTotals = useMemo(() => {
+    let featureCount = 0;
+    let totalPrice = 0;
+    for (const g of catalogGroups) {
+      featureCount += g.items.length;
+      for (const item of g.items) {
+        totalPrice += Number(item.default_price ?? 0);
+      }
+    }
+    return { featureCount, totalPrice };
+  }, [catalogGroups]);
+
+  const handleRequestCatalogItem = (item: ClientTemplateItem) => {
+    setReqTitle(item.title);
+    setReqPriority(item.priority === 'critical' ? 'high' : item.priority);
+    setReqDesc(item.description ?? '');
+    setShowRequestForm(true);
+    requestSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
   };
 
   const clientInitials = (data?.client_name || 'CL')
@@ -235,38 +272,259 @@ export const ClientWorkspacePage: React.FC = () => {
               </header>
 
               <ul className="divide-y divide-outline-variant">
-                {data.features.map((feat) => (
-                  <li
-                    key={feat.id}
-                    className="px-gutter-xl py-gutter-md flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
-                  >
-                    <div className="flex items-center gap-gutter-md min-w-0">
-                      {feat.status === 'completed' ? (
-                        <CheckCircle2 className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
-                      ) : feat.status === 'in_progress' || feat.status === 'under_review' ? (
-                        <Disc className="w-4 h-4 text-secondary shrink-0" aria-hidden="true" />
-                      ) : (
-                        <Circle className="w-4 h-4 text-on-surface-variant shrink-0" aria-hidden="true" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="font-title text-title-sm text-on-surface">{feat.title}</p>
-                        {feat.description && (
-                          <p className="text-body-sm text-on-surface-variant">{feat.description}</p>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-gutter-lg shrink-0">
-                      {data.include_itemized_in_client_view && feat.price !== null && feat.price !== undefined && (
-                        <span className="font-title text-title-sm text-on-surface tabular-nums">
-                          {formatCurrency(feat.price, data.currency)}
-                        </span>
-                      )}
-                      <StatusBadge value={feat.status} />
-                    </div>
+                {data.features.length === 0 ? (
+                  <li className="px-gutter-xl py-gutter-lg text-body-sm text-on-surface-variant">
+                    No approved modules added yet. Browse the default feature catalog below to request features for your project.
                   </li>
-                ))}
+                ) : (
+                  data.features.map((feat) => (
+                    <li
+                      key={feat.id}
+                      className="px-gutter-xl py-gutter-md flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
+                    >
+                      <div className="flex items-center gap-gutter-md min-w-0">
+                        {feat.status === 'completed' ? (
+                          <CheckCircle2 className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
+                        ) : feat.status === 'in_progress' || feat.status === 'under_review' ? (
+                          <Disc className="w-4 h-4 text-secondary shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Circle className="w-4 h-4 text-on-surface-variant shrink-0" aria-hidden="true" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-title text-title-sm text-on-surface">{feat.title}</p>
+                          {feat.description && (
+                            <p className="text-body-sm text-on-surface-variant">{feat.description}</p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-gutter-lg shrink-0">
+                        {data.include_itemized_in_client_view && feat.price !== null && feat.price !== undefined && (
+                          <span className="font-title text-title-sm text-on-surface tabular-nums">
+                            {formatCurrency(feat.price, data.currency)}
+                          </span>
+                        )}
+                        <StatusBadge value={feat.status} />
+                      </div>
+                    </li>
+                  ))
+                )}
               </ul>
             </section>
+
+            {/* Default Feature Catalog & Pricing */}
+            {catalogGroups.length > 0 && (
+              <section
+                aria-label="Default Feature Catalog"
+                className="bg-surface-container-lowest border border-outline-variant rounded-lg shadow-sm overflow-hidden flex flex-col"
+              >
+                <header className="px-gutter-xl py-gutter-lg border-b border-outline-variant flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
+                  <div>
+                    <div className="flex items-center gap-gutter-sm flex-wrap">
+                      <Sparkles className="w-4 h-4 text-secondary" aria-hidden="true" />
+                      <h2 className="font-title text-title-lg text-on-surface">
+                        Default Feature Catalog &amp; Pricing
+                      </h2>
+                      {data.template_name && (
+                        <span className="px-gutter-sm py-0.5 rounded bg-surface-container text-secondary font-label text-label-sm">
+                          {data.template_name}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-body-sm text-on-surface-variant mt-0.5">
+                      Explore all available standard modules{data.include_itemized_in_client_view ? ' with suggested pricing' : ''}. Request any feature to add it to your project scope.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-gutter-md shrink-0 tabular-nums">
+                    <span className="font-label text-label-sm text-on-surface-variant">
+                      {catalogTotals.featureCount} features
+                    </span>
+                    {data.include_itemized_in_client_view && (
+                      <span className="font-title text-title-sm text-primary">
+                        {formatCurrency(catalogTotals.totalPrice, data.currency)} Full Catalog
+                      </span>
+                    )}
+                  </div>
+                </header>
+
+                <div className="px-gutter-xl py-gutter-md border-b border-outline-variant bg-surface-container-low/40 flex flex-wrap items-center justify-between gap-gutter-sm">
+                  <div className="relative flex-1 min-w-[200px] max-w-md">
+                    <Search
+                      className="w-3.5 h-3.5 text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={catalogSearch}
+                      onChange={(e) => setCatalogSearch(e.target.value)}
+                      placeholder="Search default features..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded border border-outline-variant bg-surface-container-lowest text-body-sm focus:border-secondary focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center gap-gutter-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next: Record<string, boolean> = {};
+                        for (const g of catalogGroups) next[g.slug] = true;
+                        setExpandedGroups(next);
+                      }}
+                      className="px-2 py-1 rounded border border-outline-variant bg-surface-container-lowest text-label-sm font-label hover:bg-surface-container-low"
+                    >
+                      Expand All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next: Record<string, boolean> = {};
+                        for (const g of catalogGroups) next[g.slug] = false;
+                        setExpandedGroups(next);
+                      }}
+                      className="px-2 py-1 rounded border border-outline-variant bg-surface-container-lowest text-label-sm font-label hover:bg-surface-container-low"
+                    >
+                      Collapse All
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-gutter-lg sm:p-gutter-xl flex flex-col gap-gutter-sm">
+                  {catalogGroups.map((group, idx) => {
+                    const term = catalogSearch.trim().toLowerCase();
+                    const visibleItems = term
+                      ? group.items.filter(
+                          (it) =>
+                            it.title.toLowerCase().includes(term) ||
+                            (it.description ?? '').toLowerCase().includes(term)
+                        )
+                      : group.items;
+                    if (term && visibleItems.length === 0) return null;
+
+                    const isExpanded = term
+                      ? true
+                      : expandedGroups[group.slug] !== undefined
+                      ? expandedGroups[group.slug]
+                      : group.is_core || idx === 0;
+                    const groupTotal = group.items.reduce(
+                      (acc, it) => acc + Number(it.default_price ?? 0),
+                      0
+                    );
+                    const groupDays = group.items.reduce(
+                      (acc, it) => acc + Number(it.estimated_days ?? 0),
+                      0
+                    );
+                    const includedCount = group.items.filter((it) => it.already_added).length;
+
+                    return (
+                      <div
+                        key={group.slug}
+                        className="border border-outline-variant rounded-lg bg-surface-container-lowest overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedGroups((prev) => ({
+                              ...prev,
+                              [group.slug]: !isExpanded,
+                            }))
+                          }
+                          className="w-full px-gutter-md py-gutter-sm bg-surface-container-low/60 flex items-center justify-between gap-gutter-sm text-left hover:bg-surface-container-low"
+                        >
+                          <div className="flex items-center gap-gutter-sm min-w-0">
+                            {isExpanded ? (
+                              <ChevronDown className="w-4 h-4 text-on-surface-variant shrink-0" aria-hidden="true" />
+                            ) : (
+                              <ChevronRight className="w-4 h-4 text-on-surface-variant shrink-0" aria-hidden="true" />
+                            )}
+                            <span className="font-title text-title-sm text-on-surface truncate">
+                              {group.name}
+                            </span>
+                            {group.is_core && (
+                              <span className="px-1.5 py-0.5 rounded-sm bg-surface-container text-primary font-label text-label-sm shrink-0">
+                                Core
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-gutter-md shrink-0 tabular-nums text-body-sm">
+                            <span className="hidden sm:inline text-on-surface-variant">
+                              {includedCount > 0 ? `${includedCount}/${group.items.length} included` : `${group.items.length} features`} · {groupDays}d
+                            </span>
+                            {data.include_itemized_in_client_view && (
+                              <span className="font-title text-title-sm text-on-surface">
+                                {formatCurrency(groupTotal, data.currency)}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+
+                        {isExpanded && (
+                          <ul className="divide-y divide-outline-variant">
+                            {visibleItems.map((item) => (
+                              <li
+                                key={`${group.slug}-${item.title}`}
+                                className="px-gutter-md py-gutter-sm flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-gutter-xs flex-wrap">
+                                    <span className="font-title text-title-sm text-on-surface">
+                                      {item.title}
+                                    </span>
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded-sm font-label text-label-sm ${
+                                        item.is_required
+                                          ? 'bg-surface-container text-primary'
+                                          : 'bg-surface-variant/60 text-on-surface-variant'
+                                      }`}
+                                    >
+                                      {item.is_required ? 'Required' : 'Optional'}
+                                    </span>
+                                    <StatusBadge value={item.priority} />
+                                    <span className="text-body-sm text-on-surface-variant tabular-nums">
+                                      {item.estimated_days}d
+                                    </span>
+                                  </div>
+                                  {item.description && (
+                                    <p className="text-body-sm text-on-surface-variant mt-0.5">
+                                      {item.description}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-gutter-md shrink-0 tabular-nums">
+                                  {data.include_itemized_in_client_view &&
+                                    item.default_price !== null &&
+                                    item.default_price !== undefined && (
+                                      <span className="font-title text-title-sm text-on-surface">
+                                        {formatCurrency(item.default_price, data.currency)}
+                                      </span>
+                                    )}
+                                  {item.already_added ? (
+                                    <span className="px-gutter-sm py-0.5 rounded bg-success-container text-on-success-container font-label text-label-sm">
+                                      Included
+                                    </span>
+                                  ) : item.already_requested ? (
+                                    <span className="px-gutter-sm py-0.5 rounded bg-warning-container text-on-warning-container font-label text-label-sm">
+                                      Requested
+                                    </span>
+                                  ) : data.allow_client_requests ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRequestCatalogItem(item)}
+                                      className="inline-flex items-center gap-1 px-gutter-sm py-1 rounded border border-outline-variant bg-surface-container-lowest font-label text-label-sm text-secondary hover:bg-surface-container-low"
+                                    >
+                                      <Plus className="w-3 h-3" aria-hidden="true" />
+                                      Request
+                                    </button>
+                                  ) : null}
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             {/* Client-Visible Tasks */}
             {data.allow_client_task_visibility && data.visible_tasks.length > 0 && (
@@ -390,7 +648,10 @@ export const ClientWorkspacePage: React.FC = () => {
 
             {/* Additional Feature Requests */}
             {data.allow_client_requests && (
-              <section className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-xl shadow-sm flex flex-col gap-gutter-lg">
+              <section
+                ref={requestSectionRef}
+                className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-xl shadow-sm flex flex-col gap-gutter-lg"
+              >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
                   <div>
                     <h2 className="font-title text-title-md text-on-surface">

@@ -2,6 +2,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { FeatureFormModal } from '../components/features/FeatureFormModal';
 import { CreateProjectModal } from '../components/projects/CreateProjectModal';
 import { ClientWorkspacePage } from '../pages/ClientWorkspacePage';
 import { DashboardPage } from '../pages/DashboardPage';
@@ -661,6 +662,116 @@ describe('BuildFlow Component & API Integration Tests', () => {
     expect(normalizeApiBaseUrl('https://api.example.com/api/v1/')).toBe('https://api.example.com/api/v1');
     expect(normalizeApiBaseUrl('https://api.example.com/api/v1')).toBe('https://api.example.com/api/v1');
     expect(normalizeApiBaseUrl('')).toBe('http://localhost:8000/api/v1');
+  });
+
+  it('ClientWorkspacePage displays default feature catalog with prices and pre-fills request form', async () => {
+    const user = userEvent.setup();
+    const wsData: ClientWorkspaceData = {
+      project_id: 1,
+      project_name: 'E-Com',
+      category: 'E-Commerce Platform',
+      description: 'Storefront',
+      status: 'active',
+      currency: 'INR',
+      start_date: null,
+      expected_delivery_date: null,
+      client_name: 'Sumit',
+      client_company: null,
+      developer_name: 'Arjun Kapoor',
+      developer_role: 'Full-Stack Dev',
+      studio_name: 'BuildFlow Studio',
+      tech_stack: sampleProject.tech_stack,
+      progress_percent: 0,
+      features_completed: 0,
+      features_total: 0,
+      allow_client_requests: true,
+      allow_client_task_visibility: true,
+      enable_payment_tracking: true,
+      include_itemized_in_client_view: true,
+      total_budget: 0,
+      amount_received: 0,
+      pending_amount: 0,
+      features: [],
+      visible_tasks: [],
+      milestones: [],
+      payments: [],
+      invoices: [],
+      client_requests: [],
+      feedback_items: [],
+      template_name: 'E-Commerce Platform',
+      default_features_catalog: [
+        {
+          slug: 'core_setup',
+          name: 'Core Setup',
+          is_core: true,
+          items: [
+            {
+              title: 'Project Architecture',
+              description: 'Initial architecture setup',
+              default_price: 4000,
+              estimated_days: 2,
+              priority: 'high',
+              is_required: true,
+              already_added: false,
+              already_requested: false,
+            },
+          ],
+        },
+      ],
+    };
+    vi.spyOn(apiClient, 'getClientWorkspace').mockResolvedValue(wsData);
+
+    render(
+      <MemoryRouter initialEntries={['/client/project/bf_ecom_token']}>
+        <Routes>
+          <Route path="/client/project/:token" element={<ClientWorkspacePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Default Feature Catalog & Pricing')).toBeInTheDocument();
+    expect(screen.getByText('Project Architecture')).toBeInTheDocument();
+    expect(screen.getAllByText('₹4,000').length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole('button', { name: 'Request' }));
+    expect(screen.getByDisplayValue('Project Architecture')).toBeInTheDocument();
+  });
+
+  it('FeatureFormModal displays Feature Template Checklist by default and batch-adds selected features', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'getFeatures').mockResolvedValue([sampleFeature]);
+    const batchSpy = vi.spyOn(apiClient, 'createFeaturesBatch').mockResolvedValue([sampleFeature]);
+    const onSaved = vi.fn();
+
+    render(
+      <FeatureFormModal
+        isOpen
+        projects={[sampleProject]}
+        defaultProjectId={1}
+        onClose={vi.fn()}
+        onSaved={onSaved}
+      />
+    );
+
+    expect(await screen.findByText('Project Architecture')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Feature Template Checklist/i })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+
+    // Expand Shopping Experience group and select Wishlist (₹3,500) -> 2 selected (₹28,500)
+    await user.click(screen.getByRole('button', { name: /Shopping Experience/i }));
+    await user.click(screen.getByRole('checkbox', { name: /Wishlist/i }));
+    await user.click(screen.getByRole('button', { name: /Add Selected \(2\)/i }));
+
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
+    expect(batchSpy.mock.calls[0][0]).toBe(1);
+    expect(batchSpy.mock.calls[0][1].add_to_project_budget).toBe(true);
+    expect(batchSpy.mock.calls[0][1].features.map((f) => f.title)).toEqual([
+      'Project Architecture',
+      'Wishlist',
+    ]);
+    expect(onSaved).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
+from app.api.routes.templates import resolve_project_template
 from app.core.security import enforce_public_rate_limit
 from app.db.session import get_db
 from app.models.client_portal import ClientFeedback, ClientRequest, ProjectShareToken
@@ -16,6 +17,8 @@ from app.schemas.buildflow import (
     ClientRequestCreate,
     ClientRequestResponse,
     ClientTaskItemResponse,
+    ClientTemplateGroupResponse,
+    ClientTemplateItemResponse,
     ClientWorkspaceResponse,
     InvoiceResponse,
     ShareTokenCreate,
@@ -173,6 +176,42 @@ def get_client_workspace(token: str, db: Session = Depends(get_db)):
         .all()
     )
 
+    # Resolve the project's industry feature template so the client can browse default features & pricing
+    tpl = resolve_project_template(db, project)
+    existing_titles = {f.title.strip().lower() for f in features}
+    requested_titles = {
+        r.title.strip().lower() for r in requests if r.status == "requested"
+    }
+    catalog_groups: list[ClientTemplateGroupResponse] = []
+    if tpl is not None:
+        for g in sorted(tpl.groups, key=lambda grp: (grp.sort_order, grp.id)):
+            items_sorted = sorted(g.items, key=lambda it: (it.sort_order, it.id))
+            catalog_groups.append(
+                ClientTemplateGroupResponse(
+                    slug=g.slug,
+                    name=g.name,
+                    description=g.description,
+                    is_core=bool(g.is_core),
+                    items=[
+                        ClientTemplateItemResponse(
+                            title=it.title,
+                            description=it.description,
+                            default_price=(
+                                float(it.default_price or 0)
+                                if project.include_itemized_in_client_view
+                                else None
+                            ),
+                            estimated_days=float(it.estimated_days or 1),
+                            priority=it.priority,
+                            is_required=bool(it.is_required),
+                            already_added=it.title.strip().lower() in existing_titles,
+                            already_requested=it.title.strip().lower() in requested_titles,
+                        )
+                        for it in items_sorted
+                    ],
+                )
+            )
+
     db.commit()
 
     return ClientWorkspaceResponse(
@@ -219,6 +258,8 @@ def get_client_workspace(token: str, db: Session = Depends(get_db)):
         invoices=invoices,
         client_requests=[serialize_client_request(r) for r in requests],
         feedback_items=[ClientFeedbackResponse.model_validate(fb) for fb in feedback_items],
+        template_name=tpl.category if tpl is not None else None,
+        default_features_catalog=catalog_groups,
     )
 
 

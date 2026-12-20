@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.db.migrations import seed_templates
 from app.db.session import get_db
+from app.models.project import Project
 from app.models.template import (
     FeatureTemplate,
     FeatureTemplateGroup,
@@ -113,6 +114,74 @@ def _write_groups(db: Session, template_id: int, groups: list[TemplateGroupSchem
                     sort_order=i_data.sort_order or i_idx,
                 )
             )
+
+
+_CATEGORY_KEYWORD_SLUGS = (
+    (("e-com", "ecom", "shop", "storefront", "marketplace"), "ecommerce-platform"),
+    (("lms", "edu", "course", "learning", "school", "academy"), "educational-platform-lms"),
+    (("saas", "subscription"), "saas-application"),
+    (("crm", "sales", "lead"), "sales-crm-platform"),
+    (("business management", "erp", "hr", "employee"), "business-management-system"),
+    (("portfolio", "agency", "landing", "blog"), "portfolio-business-website"),
+    (("food", "restaurant", "delivery"), "food-delivery-platform"),
+    (("booking", "appointment", "salon", "clinic"), "booking-appointment-system"),
+    (("job", "recruit", "career"), "job-portal"),
+    (("social", "community", "network"), "social-networking-platform"),
+    (("mobile", "android", "ios", "flutter", "react native"), "mobile-application-backend"),
+    (("api", "microservice", "backend service"), "api-backend-service"),
+)
+
+
+def resolve_project_template(db: Session, project: Project) -> Optional[FeatureTemplate]:
+    """Find the industry feature template associated with a project (with eager-loaded groups/items)."""
+    if db.query(FeatureTemplate.id).count() == 0:
+        seed_templates(db)
+        db.commit()
+
+    loader = selectinload(FeatureTemplate.groups).selectinload(FeatureTemplateGroup.items)
+
+    if project.template_id:
+        tpl = (
+            db.query(FeatureTemplate)
+            .options(loader)
+            .filter(FeatureTemplate.id == project.template_id)
+            .first()
+        )
+        if tpl is not None:
+            return tpl
+
+    cat_raw = (project.category or "").strip().lower()
+    if cat_raw == "custom application":
+        return None
+
+    all_tpls = (
+        db.query(FeatureTemplate)
+        .options(loader)
+        .order_by(FeatureTemplate.sort_order, FeatureTemplate.id)
+        .all()
+    )
+    by_slug = {t.slug: t for t in all_tpls}
+
+    if cat_raw:
+        for t in all_tpls:
+            if (
+                t.category.lower() == cat_raw
+                or t.name.lower() == cat_raw
+                or t.slug.lower() == cat_raw
+            ):
+                return t
+        for keywords, target_slug in _CATEGORY_KEYWORD_SLUGS:
+            if any(kw in cat_raw for kw in keywords) and target_slug in by_slug:
+                return by_slug[target_slug]
+
+    # Fallback check against project name when category is generic (e.g., "Web Application" for "E-Com")
+    name_raw = (project.name or "").strip().lower()
+    if name_raw:
+        for keywords, target_slug in _CATEGORY_KEYWORD_SLUGS:
+            if any(kw in name_raw for kw in keywords) and target_slug in by_slug:
+                return by_slug[target_slug]
+
+    return None
 
 
 @router.get("/templates", response_model=list[TemplateSummaryResponse])

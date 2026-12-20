@@ -592,6 +592,11 @@ class SettingsUpdate(BaseModel):
         return value.upper() if value else value
 
 
+class FeatureBatchCreate(BaseModel):
+    features: list[FeatureCreate] = Field(..., min_length=1, max_length=200)
+    add_to_project_budget: bool = True
+
+
 class ClientFeatureItemResponse(BaseModel):
     id: int
     title: str
@@ -601,6 +606,25 @@ class ClientFeatureItemResponse(BaseModel):
     priority: str
     price: Optional[float] = None
     target_date: Optional[date] = None
+
+
+class ClientTemplateItemResponse(BaseModel):
+    title: str
+    description: Optional[str] = None
+    default_price: Optional[float] = None
+    estimated_days: float = 1
+    priority: str = "medium"
+    is_required: bool = False
+    already_added: bool = False
+    already_requested: bool = False
+
+
+class ClientTemplateGroupResponse(BaseModel):
+    slug: str
+    name: str
+    description: Optional[str] = None
+    is_core: bool = False
+    items: list[ClientTemplateItemResponse] = Field(default_factory=list)
 
 
 class ClientTaskItemResponse(BaseModel):
@@ -644,4 +668,6 @@ class ClientWorkspaceResponse(BaseModel):
     invoices: list[InvoiceResponse]
     client_requests: list[ClientRequestResponse]
     feedback_items: list[ClientFeedbackResponse]
+    template_name: Optional[str] = None
+    default_features_catalog: list[ClientTemplateGroupResponse] = Field(default_factory=list)
 

@@ -766,3 +766,86 @@ def test_seed_templates_idempotent_on_legacy_upgrade(tmp_path):
         assert conn.execute(text("SELECT COUNT(*) FROM feature_template_items")).scalar() == 240
     eng.dispose()
 
+
+def test_client_default_catalog_privacy_and_batch_add_features(client):
+    # Create an empty "E-Com" project with generic category -> should auto-resolve E-Commerce template
+    create_resp = client.post(
+        "/api/v1/projects",
+        json={
+            "name": "E-Com",
+            "category": "Web Application",
+            "client_name": "Sumit",
+            "include_itemized_in_client_view": True,
+            "allow_client_requests": True,
+            "features": [],
+            "milestones": [],
+            "generate_share_link": True,
+        },
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    created = create_resp.json()
+    pid = created["project"]["id"]
+    token = created["newly_generated_token"]["raw_token"]
+
+    # Client workspace exposes full E-Commerce default catalog with prices
+    ws = client.get(f"/api/v1/client/{token}")
+    assert ws.status_code == 200, ws.text
+    body = ws.json()
+    assert body["template_name"] == "E-Commerce Platform"
+    assert len(body["default_features_catalog"]) == 7
+    total_catalog_items = sum(len(g["items"]) for g in body["default_features_catalog"])
+    assert total_catalog_items == 63
+    first_item = body["default_features_catalog"][0]["items"][0]
+    assert first_item["default_price"] is not None
+    assert first_item["already_added"] is False
+
+    # Developer batch-adds two features from the checklist and updates project budget
+    batch_resp = client.post(
+        f"/api/v1/projects/{pid}/features/batch",
+        json={
+            "add_to_project_budget": True,
+            "features": [
+                {
+                    "title": first_item["title"],
+                    "group_name": body["default_features_catalog"][0]["name"],
+                    "category_slug": "basic",
+                    "priority": "high",
+                    "default_price": first_item["default_price"],
+                    "custom_price": 2000,
+                    "quantity": 1,
+                    "estimated_days": 2,
+                    "price": 2000,
+                    "is_required": True,
+                },
+                {
+                    "title": "Wishlist",
+                    "group_name": "Shopping Experience",
+                    "category_slug": "additional",
+                    "priority": "medium",
+                    "default_price": 3500,
+                    "quantity": 1,
+                    "estimated_days": 1,
+                    "price": 3500,
+                },
+            ],
+        },
+    )
+    assert batch_resp.status_code == 201, batch_resp.text
+    assert len(batch_resp.json()) == 2
+
+    detail_after = client.get(f"/api/v1/projects/{pid}").json()
+    assert detail_after["project"]["total_budget"] == 5500.0
+    assert detail_after["metrics"]["features_total"] == 2
+
+    # Client catalog now marks the added feature as already_added
+    ws_after = client.get(f"/api/v1/client/{token}").json()
+    assert ws_after["default_features_catalog"][0]["items"][0]["already_added"] is True
+
+    # Turning off include_itemized_in_client_view hides default catalog prices
+    client.patch(
+        f"/api/v1/projects/{pid}",
+        json={"include_itemized_in_client_view": False},
+    )
+    ws_hidden = client.get(f"/api/v1/client/{token}").json()
+    assert ws_hidden["default_features_catalog"][0]["items"][0]["default_price"] is None
+

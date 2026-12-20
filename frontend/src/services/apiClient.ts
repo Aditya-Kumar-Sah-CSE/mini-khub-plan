@@ -266,6 +266,35 @@ export const apiClient = {
     });
   },
 
+  createFeaturesBatch(
+    projectId: number,
+    payload: {
+      features: Array<{
+        title: string;
+        description?: string;
+        group_name?: string;
+        category_slug: string;
+        status?: string;
+        priority: PriorityLevel;
+        price: number;
+        default_price?: number;
+        custom_price?: number | null;
+        quantity?: number;
+        estimated_days?: number;
+        is_required?: boolean;
+        is_custom?: boolean;
+        assignee_name?: string;
+        target_date?: string | null;
+      }>;
+      add_to_project_budget?: boolean;
+    }
+  ): Promise<ProjectFeature[]> {
+    return requestJson<ProjectFeature[]>(`/projects/${projectId}/features/batch`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   updateFeature(featureId: number, payload: Record<string, unknown>): Promise<ProjectFeature> {
     return requestJson<ProjectFeature>(`/features/${featureId}`, {
       method: 'PATCH',

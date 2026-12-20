@@ -351,6 +351,25 @@ export interface DeveloperSettings {
   razorpay_configured_on_server: boolean;
 }
 
+export interface ClientTemplateItem {
+  title: string;
+  description?: string | null;
+  default_price?: number | null;
+  estimated_days: number;
+  priority: PriorityLevel;
+  is_required: boolean;
+  already_added: boolean;
+  already_requested: boolean;
+}
+
+export interface ClientTemplateGroup {
+  slug: string;
+  name: string;
+  description?: string | null;
+  is_core: boolean;
+  items: ClientTemplateItem[];
+}
+
 export interface ClientWorkspaceData {
   project_id: number;
   project_name: string;
@@ -399,5 +418,7 @@ export interface ClientWorkspaceData {
   invoices: InvoiceRecord[];
   client_requests: ClientRequestItem[];
   feedback_items: ClientFeedbackItem[];
+  template_name?: string | null;
+  default_features_catalog?: ClientTemplateGroup[];
 }
 
