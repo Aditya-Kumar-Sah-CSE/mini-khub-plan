@@ -44,6 +44,9 @@ const TimelinePage = lazy(() =>
 const PaymentsPage = lazy(() =>
   import('./pages/PaymentsPage').then((m) => ({ default: m.PaymentsPage }))
 );
+const InfrastructurePage = lazy(() =>
+  import('./pages/InfrastructurePage').then((m) => ({ default: m.InfrastructurePage }))
+);
 const ActivityPage = lazy(() =>
   import('./pages/ActivityPage').then((m) => ({ default: m.ActivityPage }))
 );
@@ -80,6 +83,7 @@ export function AppRoutes() {
                 <Route path="/projects/:projectId/tasks" element={<TasksPage />} />
                 <Route path="/projects/:projectId/timeline" element={<TimelinePage />} />
                 <Route path="/projects/:projectId/payments" element={<PaymentsPage />} />
+                <Route path="/projects/:projectId/infrastructure" element={<InfrastructurePage />} />
                 <Route path="/projects/:projectId/activity" element={<ActivityPage />} />
                 <Route path="/features" element={<FeaturesPage />} />
                 <Route path="/tasks" element={<TasksPage />} />

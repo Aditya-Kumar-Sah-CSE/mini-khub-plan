@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ClientFeaturesSection } from '../components/client/ClientFeaturesSection';
 import { ClientIdeaSection } from '../components/client/ClientIdeaSection';
+import { ClientInfraReportCard } from '../components/client/ClientInfraReportCard';
 import { ClientInstallAppButton } from '../components/client/ClientInstallAppButton';
 import { ErrorBanner, LoadingSkeleton, ToastBanner } from '../components/common/FeedbackStates';
 import { FeatureListPagination } from '../components/common/FeatureListPagination';
@@ -448,6 +449,9 @@ export const ClientWorkspacePage: React.FC = () => {
                 onNotify={(msg) => setToast(msg)}
               />
             ) : null}
+
+            {/* Optional Client-Safe Infrastructure Report (hidden unless developer enables sharing) */}
+            {token && <ClientInfraReportCard token={token} />}
           </>
         )}
       </main>

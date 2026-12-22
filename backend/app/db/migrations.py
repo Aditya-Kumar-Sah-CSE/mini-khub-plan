@@ -2,10 +2,21 @@ from sqlalchemy import Engine, inspect, text
 from sqlalchemy.orm import Session
 
 import app.models  # noqa: F401 - register all ORM tables with Base.metadata
+from app.data.infrastructure_seed import (
+    INFRA_PROVIDERS_SEED,
+    INFRA_SERVICES_SEED,
+    PROVIDER_INTEGRATIONS_SEED,
+)
 from app.data.template_seed import FEATURE_TEMPLATES_SEED
 from app.db.session import Base, engine
 from app.models.activity import DeveloperSettings
 from app.models.feature import FeatureCategory
+from app.models.infrastructure import (
+    InfrastructurePricingSnapshot,
+    InfrastructureProviderCatalog,
+    InfrastructureServiceCatalog,
+    ProviderIntegration,
+)
 from app.models.template import (
     FeatureTemplate,
     FeatureTemplateGroup,
@@ -139,6 +150,105 @@ def seed_templates(db: Session) -> None:
                 )
 
 
+def seed_infrastructure(db: Session) -> None:
+    existing_services = {
+        s.slug: s for s in db.query(InfrastructureServiceCatalog).all()
+    }
+    for slug, name, desc, layer, billing_unit, sort_order in INFRA_SERVICES_SEED:
+        if slug not in existing_services:
+            svc = InfrastructureServiceCatalog(
+                slug=slug,
+                name=name,
+                description=desc,
+                layer=layer,
+                default_billing_unit=billing_unit,
+                sort_order=sort_order,
+            )
+            db.add(svc)
+            db.flush()
+            existing_services[slug] = svc
+
+    existing_providers = {
+        p.code: p for p in db.query(InfrastructureProviderCatalog).all()
+    }
+    for p_data in INFRA_PROVIDERS_SEED:
+        provider = existing_providers.get(p_data["code"])
+        if provider is None:
+            svc = existing_services[p_data["service_slug"]]
+            provider = InfrastructureProviderCatalog(
+                code=p_data["code"],
+                service_id=svc.id,
+                service_slug=p_data["service_slug"],
+                name=p_data["name"],
+                description=p_data["description"],
+                official_pricing_url=p_data["official_pricing_url"],
+                adapter_type=p_data["adapter_type"],
+                supports_api=p_data["supports_api"],
+                regions_json=p_data.get("regions", []),
+                pros_json=p_data.get("pros", []),
+                cons_json=p_data.get("cons", []),
+                is_active=True,
+                is_custom=False,
+            )
+            db.add(provider)
+            db.flush()
+            existing_providers[provider.code] = provider
+
+        existing_plans = {
+            (s.plan_name, s.region)
+            for s in db.query(InfrastructurePricingSnapshot)
+            .filter(InfrastructurePricingSnapshot.provider_id == provider.id)
+            .all()
+        }
+        for plan in p_data.get("plans", []):
+            key = (plan["plan_name"], plan.get("region", "global"))
+            if key in existing_plans:
+                continue
+            db.add(
+                InfrastructurePricingSnapshot(
+                    provider_id=provider.id,
+                    service_slug=p_data["service_slug"],
+                    plan_name=plan["plan_name"],
+                    sku_code=plan.get("sku_code"),
+                    region=plan.get("region", "global"),
+                    currency=plan.get("currency", "USD"),
+                    billing_unit=plan.get("billing_unit", "month"),
+                    base_price=plan.get("base_price"),
+                    included_quota_json=plan.get("included_quota", {}),
+                    overage_price=plan.get("overage_price"),
+                    overage_unit=plan.get("overage_unit"),
+                    cpu_spec=plan.get("cpu_spec"),
+                    ram_gb=plan.get("ram_gb"),
+                    storage_gb=plan.get("storage_gb"),
+                    bandwidth_gb=plan.get("bandwidth_gb"),
+                    max_connections=plan.get("max_connections"),
+                    max_requests_month=plan.get("max_requests_month"),
+                    source_type="manual",
+                    source_url=p_data["official_pricing_url"],
+                    is_verified=bool(plan.get("is_verified", False)),
+                    notes=plan.get("notes"),
+                )
+            )
+
+    existing_integrations = {
+        i.provider_code for i in db.query(ProviderIntegration).all()
+    }
+    for integ in PROVIDER_INTEGRATIONS_SEED:
+        if integ["provider_code"] not in existing_integrations:
+            db.add(
+                ProviderIntegration(
+                    provider_code=integ["provider_code"],
+                    display_name=integ["display_name"],
+                    adapter_type=integ["adapter_type"],
+                    enabled=integ["enabled"],
+                    requires_api_key=integ["requires_api_key"],
+                    env_var_names_json=integ["env_var_names"],
+                    refresh_interval_hours=integ["refresh_interval_hours"],
+                    rate_limit_per_hour=integ["rate_limit_per_hour"],
+                )
+            )
+
+
 def seed_defaults(db: Session) -> None:
     existing_slugs = {row.slug for row in db.query(FeatureCategory).all()}
     for slug, name, sort_order in DEFAULT_CATEGORIES:
@@ -149,6 +259,7 @@ def seed_defaults(db: Session) -> None:
         db.add(DeveloperSettings())
 
     seed_templates(db)
+    seed_infrastructure(db)
     db.commit()
 
 

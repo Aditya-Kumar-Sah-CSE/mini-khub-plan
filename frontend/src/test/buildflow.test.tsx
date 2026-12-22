@@ -8,6 +8,7 @@ import { CreateProjectModal } from '../components/projects/CreateProjectModal';
 import { ClientWorkspacePage } from '../pages/ClientWorkspacePage';
 import { DashboardPage } from '../pages/DashboardPage';
 import { FeaturesPage } from '../pages/FeaturesPage';
+import { InfrastructurePage } from '../pages/InfrastructurePage';
 import { PaymentsPage } from '../pages/PaymentsPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { TasksPage } from '../pages/TasksPage';
@@ -1228,6 +1229,216 @@ describe('BuildFlow Component & API Integration Tests', () => {
     await waitFor(() => expect(loginSpy).toHaveBeenCalledWith('my-env-pass'));
     expect(await screen.findByText('Secret Developer Content')).toBeInTheDocument();
     window.localStorage.removeItem('buildflow_dev_token');
+  });
+
+  it('InfrastructurePage renders 6 KPIs, dynamic architecture diagram, and switches tabs', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'getProjectDetail').mockResolvedValue(sampleProjectDetail);
+    vi.spyOn(apiClient, 'getInfraCatalog').mockResolvedValue({
+      services: [
+        {
+          id: 1,
+          slug: 'backend_hosting',
+          name: 'Backend Hosting',
+          layer: 'backend',
+          default_billing_unit: 'month',
+          sort_order: 1,
+        },
+      ],
+      providers: [
+        {
+          id: 10,
+          code: 'render',
+          service_slug: 'backend_hosting',
+          name: 'Render',
+          official_pricing_url: 'https://render.com/pricing',
+          adapter_type: 'manual',
+          supports_api: false,
+          regions: ['singapore'],
+          pros: ['Simple'],
+          cons: ['No API'],
+          is_active: true,
+          is_custom: false,
+          plans: [
+            {
+              id: 100,
+              provider_id: 10,
+              service_slug: 'backend_hosting',
+              plan_name: 'Starter',
+              region: 'singapore',
+              currency: 'USD',
+              billing_unit: 'month',
+              base_price: 7,
+              included_quota_json: {},
+              overage_price: null,
+              ram_gb: 0.5,
+              storage_gb: null,
+              bandwidth_gb: null,
+              max_connections: null,
+              max_requests_month: 500000,
+              source_type: 'manual',
+              source_url: 'https://render.com/pricing',
+              is_verified: true,
+              is_stale: false,
+            },
+          ],
+        },
+      ],
+      integrations: [],
+      fx_rates: [],
+    });
+    vi.spyOn(apiClient, 'getProjectInfra').mockResolvedValue({
+      project_id: 1,
+      project_name: 'NovaMart E-Commerce',
+      profile: {
+        id: 1,
+        project_id: 1,
+        billing_arrangement: 'developer_managed',
+        currency: 'INR',
+        monthly_infra_budget: 5000,
+        tax_label: 'GST',
+        tax_rate_percent: 18,
+        contingency_percent: 10,
+        developer_margin_percent: 20,
+        management_fee_monthly: 500,
+        support_fee_monthly: 0,
+        one_time_setup_fee: 1000,
+        warn_threshold_percent: 70,
+        scale_threshold_percent: 85,
+        critical_threshold_percent: 95,
+        share_infra_with_client: false,
+        is_ecommerce: true,
+      },
+      assumptions: {
+        id: 1,
+        project_id: 1,
+        registered_users: 500,
+        mau: 200,
+        dau: 40,
+        peak_concurrent_users: 15,
+        requests_per_user: 40,
+        monthly_page_views: 15000,
+        monthly_orders: 100,
+        avg_order_value: 1000,
+        product_image_storage_gb: 2,
+        monthly_bandwidth_gb: 20,
+        emails_per_month: 1000,
+        database_storage_gb: 1,
+        file_upload_volume_gb: 1,
+        gateway_percent_fee: 2,
+        gateway_fixed_fee: 0,
+        gateway_tax_percent: 18,
+        payment_method_mix_json: {},
+      },
+      selections: [
+        {
+          id: 1,
+          project_id: 1,
+          service_slug: 'backend_hosting',
+          provider_id: 10,
+          provider_name: 'Render',
+          pricing_snapshot_id: 100,
+          plan_name: 'Starter',
+          region: 'singapore',
+          quantity: 1,
+          is_optional: false,
+          is_enabled: true,
+          custom_price_override: null,
+        },
+      ],
+      latest_estimate: {
+        id: 1,
+        project_id: 1,
+        label: 'Initial',
+        currency: 'INR',
+        fx_rate_used: 85,
+        fx_source: 'manual',
+        one_time_total: 0,
+        monthly_recurring_total: 595,
+        annual_recurring_total: 1000,
+        monthly_usage_overage_total: 0,
+        annualized_domain_total: 1000,
+        contingency_amount: 59.5,
+        tax_amount: 117.81,
+        internal_monthly_total: 772.31,
+        internal_annual_total: 10447.72,
+        client_one_time_total: 1000,
+        client_monthly_total: 1516.77,
+        client_annual_total: 19617.24,
+        developer_monthly_profit: 630.9,
+        payment_gmv_monthly: 100000,
+        payment_gateway_monthly_fee: 2360,
+        payment_net_settlement: 97640,
+        cost_per_active_user: 3.8616,
+        has_unverified_prices: false,
+        stale_price_count: 0,
+        summary_json: {},
+        line_items: [],
+      },
+      estimates_history: [],
+      scaling_scenarios: [
+        {
+          id: 1,
+          user_tier: 1000,
+          label: '1,000 Users',
+          monthly_total: 1500,
+          annual_total: 18000,
+          cost_per_user: 1.5,
+          recommended_hosting_plan: 'Starter',
+          recommended_db_plan: 'Free',
+          cpu_required: '1 vCPU',
+          ram_gb_required: 1,
+          storage_gb_required: 5,
+          bandwidth_gb_required: 40,
+          db_connections_required: 75,
+          monthly_api_requests: 40000,
+          estimated_utilization_pct: 45,
+          utilization_level: 'ok',
+          breakdown_json: { backend_hosting: 1500 },
+          recommendations_json: [],
+        },
+      ],
+      checklist: [
+        {
+          id: 50,
+          category: 'Domain',
+          item_key: 'domain_purchased',
+          title: 'Domain purchased',
+          description: 'Register domain',
+          is_completed: false,
+          linked_task_id: null,
+          sort_order: 1,
+        },
+      ],
+      checklist_completion_percent: 0,
+      cost_history: [],
+      fx_usd: {
+        base_currency: 'USD',
+        quote_currency: 'INR',
+        rate: 85,
+        source_type: 'manual',
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/projects/1/infrastructure']}>
+        <Routes>
+          <Route path="/projects/:projectId/infrastructure" element={<InfrastructurePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Infrastructure & Cost Intelligence')).toBeInTheDocument();
+    expect(screen.getByText('Estimated Monthly Infra Cost')).toBeInTheDocument();
+    expect(screen.getByText('Current Infrastructure Architecture')).toBeInTheDocument();
+    expect(screen.getAllByText('Render').length).toBeGreaterThan(0);
+
+    // Switch to Scaling Calculator and Checklist tabs
+    await user.click(screen.getByRole('tab', { name: 'Scaling Calculator' }));
+    expect(screen.getByText('Smart User-Scaling Cost Matrix')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: /Checklist/i }));
+    expect(screen.getByText('Domain purchased')).toBeInTheDocument();
   });
 });
 

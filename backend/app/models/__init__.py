@@ -9,6 +9,21 @@ from app.models.idea import (
     ProjectIdeaLink,
     ProjectIdeaNote,
 )
+from app.models.infrastructure import (
+    InfrastructureCostEstimate,
+    InfrastructureCostHistory,
+    InfrastructureCostLineItem,
+    InfrastructureDeploymentChecklist,
+    InfrastructureFxRate,
+    InfrastructurePricingSnapshot,
+    InfrastructureProviderCatalog,
+    InfrastructureScalingScenario,
+    InfrastructureServiceCatalog,
+    InfrastructureUsageAssumptions,
+    ProjectInfrastructureProfile,
+    ProjectServiceSelection,
+    ProviderIntegration,
+)
 from app.models.milestone import Milestone
 from app.models.payment import Invoice, Payment
 from app.models.project import Project
@@ -45,5 +60,18 @@ __all__ = [
     "ProjectIdeaNote",
     "ProjectIdeaLink",
     "ProjectIdeaImage",
+    "InfrastructureServiceCatalog",
+    "InfrastructureProviderCatalog",
+    "InfrastructurePricingSnapshot",
+    "InfrastructureFxRate",
+    "ProviderIntegration",
+    "ProjectInfrastructureProfile",
+    "ProjectServiceSelection",
+    "InfrastructureUsageAssumptions",
+    "InfrastructureCostEstimate",
+    "InfrastructureCostLineItem",
+    "InfrastructureScalingScenario",
+    "InfrastructureDeploymentChecklist",
+    "InfrastructureCostHistory",
 ]
 

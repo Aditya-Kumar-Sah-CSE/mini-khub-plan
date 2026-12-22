@@ -24,6 +24,15 @@ import type {
   ShareTokenCreated,
   ShareTokenSummary,
 } from '../types/buildflow';
+import type {
+  ClientInfraReport,
+  InfraCatalogPayload,
+  InfraCompareResponse,
+  InfraFxRate,
+  InfraPricingPlan,
+  InfraSyncResponse,
+  InfraWorkspaceData,
+} from '../types/infrastructure';
 import type { Task, TaskListResponse, TaskPriority, TaskStatus } from '../types/task';
 
 export function normalizeApiBaseUrl(raw?: string): string {
@@ -796,6 +805,192 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  // --- Infrastructure & Cost Intelligence ---
+  getInfraCatalog(): Promise<InfraCatalogPayload> {
+    return requestJson<InfraCatalogPayload>('/infrastructure/catalog');
+  },
+
+  createInfraProvider(payload: {
+    service_slug: string;
+    code: string;
+    name: string;
+    description?: string;
+    official_pricing_url: string;
+    adapter_type?: string;
+    regions?: string[];
+    pros?: string[];
+    cons?: string[];
+  }): Promise<{ id: number; code: string; name: string }> {
+    return requestJson('/infrastructure/providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createInfraPlan(payload: {
+    provider_id: number;
+    plan_name: string;
+    region?: string;
+    currency?: string;
+    billing_unit?: string;
+    base_price?: number | null;
+    source_url?: string;
+    is_verified?: boolean;
+    notes?: string;
+  }): Promise<InfraPricingPlan> {
+    return requestJson<InfraPricingPlan>('/infrastructure/plans', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateInfraPlan(
+    planId: number,
+    payload: {
+      base_price?: number | null;
+      currency?: string;
+      billing_unit?: string;
+      source_url?: string;
+      is_verified?: boolean;
+      notes?: string;
+    }
+  ): Promise<InfraPricingPlan> {
+    return requestJson<InfraPricingPlan>(`/infrastructure/plans/${planId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  syncInfraPricing(): Promise<InfraSyncResponse> {
+    return requestJson<InfraSyncResponse>('/infrastructure/sync', { method: 'POST' });
+  },
+
+  setManualFxRate(payload: {
+    base_currency: string;
+    quote_currency: string;
+    rate: number;
+  }): Promise<InfraFxRate> {
+    return requestJson<InfraFxRate>('/infrastructure/fx/manual', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getProjectInfra(projectId: number): Promise<InfraWorkspaceData> {
+    return requestJson<InfraWorkspaceData>(`/projects/${projectId}/infrastructure`);
+  },
+
+  updateProjectInfraProfile(
+    projectId: number,
+    payload: Record<string, unknown>
+  ): Promise<InfraWorkspaceData> {
+    return requestJson<InfraWorkspaceData>(`/projects/${projectId}/infrastructure/profile`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  replaceProjectInfraSelections(
+    projectId: number,
+    selections: Array<Record<string, unknown>>
+  ): Promise<InfraWorkspaceData> {
+    return requestJson<InfraWorkspaceData>(`/projects/${projectId}/infrastructure/selections`, {
+      method: 'PUT',
+      body: JSON.stringify({ selections }),
+    });
+  },
+
+  updateProjectInfraAssumptions(
+    projectId: number,
+    payload: Record<string, unknown>
+  ): Promise<InfraWorkspaceData> {
+    return requestJson<InfraWorkspaceData>(`/projects/${projectId}/infrastructure/assumptions`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  calculateProjectInfra(
+    projectId: number,
+    payload: {
+      label?: string;
+      custom_users?: number;
+      record_history?: boolean;
+      period_label?: string;
+    }
+  ): Promise<InfraWorkspaceData> {
+    return requestJson<InfraWorkspaceData>(`/projects/${projectId}/infrastructure/calculate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  compareInfraProviders(projectId: number, serviceSlug: string): Promise<InfraCompareResponse> {
+    return requestJson<InfraCompareResponse>(
+      `/projects/${projectId}/infrastructure/compare?service_slug=${encodeURIComponent(serviceSlug)}`
+    );
+  },
+
+  toggleInfraChecklistItem(
+    projectId: number,
+    itemId: number,
+    isCompleted: boolean
+  ): Promise<{ id: number; is_completed: boolean; linked_task_id: number | null }> {
+    return requestJson(`/projects/${projectId}/infrastructure/checklist/${itemId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_completed: isCompleted }),
+    });
+  },
+
+  createTaskFromInfraChecklist(
+    projectId: number,
+    itemId: number
+  ): Promise<{ task_id: number; title: string; checklist_item_id: number }> {
+    return requestJson(`/projects/${projectId}/infrastructure/checklist/${itemId}/create-task`, {
+      method: 'POST',
+    });
+  },
+
+  recordInfraCostHistory(
+    projectId: number,
+    payload: {
+      period_label: string;
+      estimated_monthly?: number;
+      actual_monthly?: number | null;
+      notes?: string;
+    }
+  ): Promise<{ id: number }> {
+    return requestJson(`/projects/${projectId}/infrastructure/history`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async downloadInfraCsv(projectId: number): Promise<void> {
+    const token = getDevAuthToken();
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(`${API_BASE_URL}/projects/${projectId}/infrastructure/export.csv`, {
+      headers,
+    });
+    if (!resp.ok) throw new Error(`CSV export failed (${resp.status})`);
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `buildflow-infra-project-${projectId}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  getClientInfraReport(token: string): Promise<ClientInfraReport> {
+    return requestJson<ClientInfraReport>(
+      `/client/${encodeURIComponent(token)}/infrastructure-report`
+    );
   },
 };
 

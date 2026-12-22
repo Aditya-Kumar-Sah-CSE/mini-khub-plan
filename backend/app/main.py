@@ -8,6 +8,7 @@ from app.api.routes import (
     auth,
     client_access,
     features,
+    infrastructure,
     payments,
     projects,
     task,
@@ -66,3 +67,15 @@ app.include_router(
 app.include_router(client_access.router, prefix="/api/v1", tags=["Client Workspace"])
 # GET /templates stays readable for Client Portal IDEA selector; mutating template routes enforce require_developer_auth
 app.include_router(templates.router, prefix="/api/v1", tags=["Feature Templates"])
+app.include_router(
+    infrastructure.router,
+    prefix="/api/v1",
+    tags=["Infrastructure & Cost"],
+    dependencies=dev_auth,
+)
+# Public token-scoped & strictly redacted client infrastructure report
+app.include_router(
+    infrastructure.client_router,
+    prefix="/api/v1",
+    tags=["Client Infrastructure Report"],
+)
