@@ -14,7 +14,7 @@ import type {
   PriorityLevel,
   ProjectSummary,
 } from '../../types/buildflow';
-import { extractErrorMessage, formatCurrency } from '../../utils/format';
+import { extractErrorMessage, formatCurrency, formatPercent } from '../../utils/format';
 import { StatusBadge } from '../common/StatusBadge';
 
 interface ChecklistGroup {
@@ -161,6 +161,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
   const [openGroupId, setOpenGroupId] = useState<string | null>(null);
   const [featureSearch, setFeatureSearch] = useState('');
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [bulkDiscountInput, setBulkDiscountInput] = useState('');
   const [addToBudget, setAddToBudget] = useState(true);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -231,6 +232,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
       setItems(hydrated.items);
       setOpenGroupId(hydrated.defaultOpenGroupId);
       setPriceDrafts({});
+      setBulkDiscountInput('');
       setFeatureSearch('');
     } catch (err) {
       setError(extractErrorMessage(err, 'Unable to load selected template.'));
@@ -246,6 +248,7 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
     setItems(hydrated.items);
     setOpenGroupId(hydrated.defaultOpenGroupId);
     setPriceDrafts({});
+    setBulkDiscountInput('');
     setFeatureSearch('');
   };
 
@@ -298,6 +301,11 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
   };
 
   const selectedItems = useMemo(() => items.filter((i) => i.selected), [items]);
+  const selectedDefaultTotal = useMemo(
+    () =>
+      selectedItems.reduce((acc, i) => acc + i.defaultPrice * (i.quantity || 1), 0),
+    [selectedItems]
+  );
   const selectedTotal = useMemo(
     () =>
       selectedItems.reduce((acc, i) => {
@@ -306,6 +314,51 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
       }, 0),
     [selectedItems]
   );
+  const selectedSavings = Math.max(0, selectedDefaultTotal - selectedTotal);
+  const hasBulkDiscountInput = bulkDiscountInput.trim() !== '';
+  const parsedBulkDiscount = Number(bulkDiscountInput);
+  const bulkDiscountPct =
+    hasBulkDiscountInput && Number.isFinite(parsedBulkDiscount)
+      ? Math.min(100, Math.max(0, parsedBulkDiscount))
+      : 0;
+  const previewDiscountTotal = useMemo(
+    () =>
+      selectedItems.reduce((acc, i) => {
+        const unit = Number(
+          ((i.defaultPrice * (100 - bulkDiscountPct)) / 100).toFixed(2)
+        );
+        return acc + unit * (i.quantity || 1);
+      }, 0),
+    [selectedItems, bulkDiscountPct]
+  );
+  const previewSavings = Math.max(0, selectedDefaultTotal - previewDiscountTotal);
+
+  const handleApplyBulkDiscount = () => {
+    if (selectedItems.length === 0 || !hasBulkDiscountInput) return;
+    const selectedIds = new Set(selectedItems.map((i) => i.localId));
+    setPriceDrafts((prev) => {
+      const next = { ...prev };
+      selectedIds.forEach((id) => {
+        delete next[id];
+      });
+      return next;
+    });
+    setItems((prev) =>
+      prev.map((i) => {
+        if (i.alreadyAdded || !i.selected) return i;
+        if (bulkDiscountPct === 0) {
+          return { ...i, customPrice: null };
+        }
+        const discounted = Number(
+          ((i.defaultPrice * (100 - bulkDiscountPct)) / 100).toFixed(2)
+        );
+        return {
+          ...i,
+          customPrice: discounted !== i.defaultPrice ? discounted : null,
+        };
+      })
+    );
+  };
   const selectedDays = useMemo(
     () =>
       selectedItems.reduce((acc, i) => acc + (i.estimatedDays || 0) * (i.quantity || 1), 0),
@@ -454,6 +507,76 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
           className="w-full pl-8 pr-3 py-1.5 rounded border border-outline-variant bg-surface text-body-sm focus:border-secondary focus:outline-none"
         />
       </div>
+
+      {/* Bulk % Discount Strip for Selected Checklist Items */}
+      {selectedItems.length > 0 && (
+        <div className="bg-surface-container-low border border-secondary/40 rounded-lg p-gutter-sm sm:p-gutter-md flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm tabular-nums">
+          <div className="flex flex-wrap items-center gap-gutter-xs sm:gap-gutter-sm text-body-sm">
+            <span className="px-2 py-0.5 rounded bg-secondary text-on-secondary font-label text-label-sm">
+              {selectedItems.length} selected
+            </span>
+            {selectedSavings >= 0.5 && selectedDefaultTotal > 0 ? (
+              <>
+                <span className="line-through text-on-surface-variant">
+                  {formatCurrency(selectedDefaultTotal, currency)}
+                </span>
+                <span className="font-title text-title-sm text-primary">
+                  {formatCurrency(selectedTotal, currency)}
+                </span>
+                <span className="px-1.5 py-0.5 rounded-sm bg-success-container text-on-success-container font-label text-label-sm">
+                  Save {formatCurrency(selectedSavings, currency)} (
+                  {formatPercent((selectedSavings / selectedDefaultTotal) * 100)} off)
+                </span>
+              </>
+            ) : (
+              <span className="font-title text-title-sm text-on-surface">
+                {formatCurrency(selectedTotal, currency)}
+              </span>
+            )}
+            {hasBulkDiscountInput && previewSavings >= 0.5 && selectedDefaultTotal > 0 && Math.abs(previewDiscountTotal - selectedTotal) >= 0.5 && (
+              <span className="text-label-sm font-label text-secondary">
+                → {formatCurrency(previewDiscountTotal, currency)} ({bulkDiscountPct}% off)
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-gutter-xs shrink-0">
+            <span className="text-label-sm font-label text-on-surface-variant">
+              Discount
+            </span>
+            <span className="relative inline-flex items-center">
+              <input
+                type="number"
+                aria-label="Checklist discount percentage"
+                placeholder="0"
+                min="0"
+                max="100"
+                step="0.5"
+                value={bulkDiscountInput}
+                onChange={(e) => setBulkDiscountInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleApplyBulkDiscount();
+                  }
+                }}
+                className="w-20 pl-2.5 pr-6 py-1 rounded border border-outline-variant bg-surface-container-lowest text-body-sm text-on-surface tabular-nums text-right"
+              />
+              <span className="absolute right-2 text-on-surface-variant pointer-events-none">
+                %
+              </span>
+            </span>
+            <button
+              type="button"
+              disabled={!hasBulkDiscountInput}
+              onClick={handleApplyBulkDiscount}
+              className="px-gutter-md py-1 rounded bg-primary text-on-primary font-label text-label-sm hover:bg-primary-container disabled:opacity-50"
+            >
+              Apply %
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Collapsible Groups */}
       {loading ? (
@@ -672,9 +795,10 @@ export const FeatureTemplateChecklist: React.FC<FeatureTemplateChecklistProps> =
                                   >
                                     Default {formatCurrency(item.defaultPrice, currency)}
                                   </span>
-                                  {isCustomized && unitDiff > 0 && (
+                                  {isCustomized && unitDiff > 0 && item.defaultPrice > 0 && (
                                     <span className="px-1.5 py-0.5 rounded-sm bg-success-container text-on-success-container">
-                                      Save {formatCurrency(unitDiff * item.quantity, currency)}
+                                      Save {formatCurrency(unitDiff * item.quantity, currency)} (
+                                      {formatPercent((unitDiff / item.defaultPrice) * 100)} off)
                                     </span>
                                   )}
                                   {isCustomized && unitDiff < 0 && (

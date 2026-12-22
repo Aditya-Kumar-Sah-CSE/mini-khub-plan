@@ -1171,6 +1171,14 @@ describe('BuildFlow Component & API Integration Tests', () => {
     await user.click(screen.getByRole('button', { name: /Shopping Experience/i }));
     expect(screen.queryByText('Project Architecture')).not.toBeInTheDocument();
     await user.click(screen.getByRole('checkbox', { name: /Wishlist/i }));
+
+    // Apply 20% discount to both selected features BEFORE adding them (28,500 -> 22,800, save 5,700)
+    const discInput = screen.getByLabelText('Checklist discount percentage');
+    await user.type(discInput, '20');
+    await user.click(screen.getByRole('button', { name: 'Apply %' }));
+    expect(screen.getByText('Save ₹5,700 (20% off)')).toBeInTheDocument();
+    expect(screen.getByText('Save ₹700 (20% off)')).toBeInTheDocument();
+
     await user.click(screen.getByRole('button', { name: /Add Selected \(2\)/i }));
 
     await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
@@ -1180,6 +1188,16 @@ describe('BuildFlow Component & API Integration Tests', () => {
       'Project Architecture',
       'Wishlist',
     ]);
+    expect(batchSpy.mock.calls[0][1].features[0]).toMatchObject({
+      default_price: 25000,
+      custom_price: 20000,
+      price: 20000,
+    });
+    expect(batchSpy.mock.calls[0][1].features[1]).toMatchObject({
+      default_price: 3500,
+      custom_price: 2800,
+      price: 2800,
+    });
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
