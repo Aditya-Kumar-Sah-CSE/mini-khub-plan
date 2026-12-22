@@ -26,6 +26,17 @@ from app.models.infrastructure import (
     ProjectServiceSelection,
     ProviderIntegration,
 )
+from app.models.monitoring import (
+    MonitoringCorrelation,
+    MonitoringDeployment,
+    MonitoringIncident,
+    MonitoringLogEntry,
+    MonitoringMetricPoint,
+    MonitoringProductAnalytics,
+    MonitoringRateLimitBucket,
+    MonitoringTrace,
+    ProjectMonitoringConnection,
+)
 from app.models.milestone import Milestone
 from app.models.payment import Invoice, Payment
 from app.models.project import Project
@@ -77,5 +88,14 @@ __all__ = [
     "InfrastructureCostHistory",
     "InfrastructureActualExpense",
     "InfrastructureAlert",
+    "MonitoringRateLimitBucket",
+    "ProjectMonitoringConnection",
+    "MonitoringMetricPoint",
+    "MonitoringDeployment",
+    "MonitoringIncident",
+    "MonitoringLogEntry",
+    "MonitoringTrace",
+    "MonitoringProductAnalytics",
+    "MonitoringCorrelation",
 ]
 

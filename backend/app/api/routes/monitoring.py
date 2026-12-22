@@ -1,0 +1,513 @@
+from datetime import timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import desc
+from sqlalchemy.orm import Session
+
+from app.core.rate_limit import shared_monitoring_limiter
+from app.core.secrets import (
+    SECRETS_MANAGER_NOTE,
+    decrypt_credentials,
+    encrypt_credentials,
+    using_dedicated_encryption_key,
+)
+from app.db.migrations import seed_infrastructure
+from app.db.session import get_db
+from app.models.infrastructure import InfrastructureProviderCatalog
+from app.models.monitoring import (
+    MonitoringCorrelation,
+    MonitoringDeployment,
+    MonitoringIncident,
+    MonitoringLogEntry,
+    MonitoringMetricPoint,
+    MonitoringProductAnalytics,
+    MonitoringTrace,
+    ProjectMonitoringConnection,
+)
+from app.schemas.monitoring import (
+    MonitoringConnectionCreate,
+    MonitoringConnectionUpdate,
+)
+from app.services.buildflow import get_project_or_404, log_activity
+from app.services.monitoring.base import generate_ingest_token, get_adapter
+from app.services.monitoring.capabilities import (
+    CAPABILITY_BY_CODE,
+    PROVIDER_CAPABILITIES,
+    get_otlp_protocol_matrix,
+)
+from app.services.monitoring.ssrf import SSRFBlockedError, validate_monitoring_url
+from app.services.monitoring.time_utils import (
+    CLOCK_SKEW_TOLERANCE_SECONDS,
+    MAX_LOG_ENTRIES_PER_PROJECT,
+    MAX_METRIC_POINTS_PER_SERIES,
+    MAX_TRACES_PER_PROJECT,
+    RETENTION_DAYS_DEFAULT,
+    to_iso_utc,
+    utcnow_naive,
+)
+
+router = APIRouter()
+
+_RANGE_HOURS = {"1h": 1, "24h": 24, "7d": 168, "30d": 720, "90d": 2160}
+
+
+def _serialize_connection(conn: ProjectMonitoringConnection) -> dict[str, Any]:
+    cap = CAPABILITY_BY_CODE.get(conn.provider_code, {})
+    return {
+        "id": conn.id,
+        "project_id": conn.project_id,
+        "provider_id": conn.provider_id,
+        "provider_code": conn.provider_code,
+        "provider_name": cap.get("name", conn.provider_code),
+        "category": cap.get("category", "monitoring"),
+        "environment": conn.environment,
+        "display_name": conn.display_name,
+        "base_url": conn.base_url,
+        "external_org": conn.external_org,
+        "external_project_id": conn.external_project_id,
+        "service_name": conn.service_name,
+        "credentials_configured": bool(conn.credentials_configured),
+        "credentials_updated_at": to_iso_utc(conn.credentials_updated_at),
+        "has_active_ingest_token": bool(conn.ingest_token_hash and not conn.ingest_token_revoked_at),
+        "ingest_token_prefix": conn.ingest_token_prefix if not conn.ingest_token_revoked_at else None,
+        "status": conn.status,
+        "poll_interval_minutes": int(conn.poll_interval_minutes or 15),
+        "last_sync_at": to_iso_utc(conn.last_sync_at),
+        "last_error": conn.last_error,
+        "capabilities": conn.capabilities_json or cap,
+        "enabled": bool(conn.enabled),
+        "created_at": to_iso_utc(conn.created_at),
+        "updated_at": to_iso_utc(conn.updated_at),
+    }
+
+
+def _get_project_connection_or_404(
+    db: Session, project_id: int, conn_id: int
+) -> ProjectMonitoringConnection:
+    get_project_or_404(db, project_id)
+    conn = (
+        db.query(ProjectMonitoringConnection)
+        .filter(
+            ProjectMonitoringConnection.id == conn_id,
+            ProjectMonitoringConnection.project_id == project_id,
+        )
+        .first()
+    )
+    if conn is None:
+        raise HTTPException(status_code=404, detail="Monitoring connection not found")
+    return conn
+
+
+@router.get("/monitoring/capabilities")
+def get_monitoring_capabilities(db: Session = Depends(get_db)):
+    seed_infrastructure(db)
+    db.commit()
+    return {
+        "providers": PROVIDER_CAPABILITIES,
+        "otlp_protocols": get_otlp_protocol_matrix(),
+        "retention_policy": {
+            "max_log_entries_per_project": MAX_LOG_ENTRIES_PER_PROJECT,
+            "max_traces_per_project": MAX_TRACES_PER_PROJECT,
+            "max_metric_points_per_series": MAX_METRIC_POINTS_PER_SERIES,
+            "retention_days_default": RETENTION_DAYS_DEFAULT,
+            "clock_skew_tolerance_seconds": CLOCK_SKEW_TOLERANCE_SECONDS,
+        },
+        "security": {
+            "rate_limiter": "shared_db_sliding_window",
+            "grafana_access_mode": "server_side_proxy_only",
+            "dedicated_encryption_key": using_dedicated_encryption_key(),
+            "secret_storage_note": SECRETS_MANAGER_NOTE,
+        },
+    }
+
+
+@router.get("/projects/{project_id}/monitoring/connections")
+def list_monitoring_connections(project_id: int, db: Session = Depends(get_db)):
+    get_project_or_404(db, project_id)
+    rows = (
+        db.query(ProjectMonitoringConnection)
+        .filter(ProjectMonitoringConnection.project_id == project_id)
+        .order_by(ProjectMonitoringConnection.id.desc())
+        .all()
+    )
+    return {"items": [_serialize_connection(c) for c in rows], "total": len(rows)}
+
+
+@router.post(
+    "/projects/{project_id}/monitoring/connections",
+    status_code=status.HTTP_201_CREATED,
+)
+def create_monitoring_connection(
+    project_id: int,
+    payload: MonitoringConnectionCreate,
+    db: Session = Depends(get_db),
+):
+    project = get_project_or_404(db, project_id)
+    seed_infrastructure(db)
+    db.commit()
+
+    code = payload.provider_code.strip().lower()
+    cap = CAPABILITY_BY_CODE.get(code)
+    if cap is None:
+        raise HTTPException(status_code=400, detail=f"Unsupported monitoring provider: {code}")
+
+    if payload.base_url:
+        try:
+            validate_monitoring_url(payload.base_url)
+        except SSRFBlockedError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid base_url (SSRF blocked): {exc}")
+
+    provider = (
+        db.query(InfrastructureProviderCatalog)
+        .filter(InfrastructureProviderCatalog.code == code)
+        .first()
+    )
+
+    now = utcnow_naive()
+    raw_ingest_token: str | None = None
+    ingest_hash: str | None = None
+    ingest_prefix: str | None = None
+    if code == "opentelemetry":
+        raw_ingest_token, ingest_hash, ingest_prefix = generate_ingest_token()
+
+    enc_creds: str | None = None
+    creds_ok = False
+    if payload.credentials:
+        enc_creds = encrypt_credentials(payload.credentials)
+        creds_ok = True
+
+    conn = ProjectMonitoringConnection(
+        project_id=project.id,
+        provider_id=provider.id if provider else None,
+        provider_code=code,
+        environment=payload.environment,
+        display_name=payload.display_name.strip(),
+        base_url=payload.base_url.strip() if payload.base_url else None,
+        external_org=(payload.external_org or "").strip() or None,
+        external_project_id=(payload.external_project_id or "").strip() or None,
+        service_name=(payload.service_name or "").strip() or None,
+        encrypted_credentials=enc_creds,
+        credentials_configured=creds_ok,
+        credentials_updated_at=now if creds_ok else None,
+        ingest_token_hash=ingest_hash,
+        ingest_token_prefix=ingest_prefix,
+        status="connected" if code == "opentelemetry" else ("not_configured" if not creds_ok else "pending_phase"),
+        poll_interval_minutes=payload.poll_interval_minutes,
+        capabilities_json=cap,
+        enabled=payload.enabled,
+    )
+    db.add(conn)
+    db.flush()
+    log_activity(
+        db,
+        project_id=project.id,
+        event_type="monitoring",
+        title=f"Added monitoring connection: {conn.display_name}",
+        description=f"Provider: {cap['name']} ({conn.environment})",
+        entity_type="monitoring_connection",
+        entity_id=conn.id,
+    )
+    db.commit()
+    db.refresh(conn)
+
+    result = _serialize_connection(conn)
+    if raw_ingest_token:
+        result["newly_generated_ingest_token"] = raw_ingest_token
+    return result
+
+
+@router.patch("/projects/{project_id}/monitoring/connections/{conn_id}")
+def update_monitoring_connection(
+    project_id: int,
+    conn_id: int,
+    payload: MonitoringConnectionUpdate,
+    db: Session = Depends(get_db),
+):
+    conn = _get_project_connection_or_404(db, project_id, conn_id)
+    data = payload.model_dump(exclude_unset=True)
+
+    if "base_url" in data and data["base_url"]:
+        try:
+            validate_monitoring_url(data["base_url"])
+        except SSRFBlockedError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid base_url (SSRF blocked): {exc}")
+
+    creds = data.pop("credentials", None)
+    for k, v in data.items():
+        setattr(conn, k, v.strip() if isinstance(v, str) else v)
+
+    if creds:
+        conn.encrypted_credentials = encrypt_credentials(creds)
+        conn.credentials_configured = True
+        conn.credentials_updated_at = utcnow_naive()
+
+    db.commit()
+    db.refresh(conn)
+    return _serialize_connection(conn)
+
+
+@router.delete(
+    "/projects/{project_id}/monitoring/connections/{conn_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_monitoring_connection(
+    project_id: int,
+    conn_id: int,
+    db: Session = Depends(get_db),
+):
+    conn = _get_project_connection_or_404(db, project_id, conn_id)
+    db.delete(conn)
+    db.commit()
+    return None
+
+
+@router.post("/projects/{project_id}/monitoring/connections/{conn_id}/rotate-ingest-token")
+def rotate_otlp_ingest_token(
+    project_id: int,
+    conn_id: int,
+    db: Session = Depends(get_db),
+):
+    conn = _get_project_connection_or_404(db, project_id, conn_id)
+    if conn.provider_code != "opentelemetry":
+        raise HTTPException(status_code=400, detail="Ingest tokens are only supported for OpenTelemetry connections.")
+    raw, hashed, prefix = generate_ingest_token()
+    conn.ingest_token_hash = hashed
+    conn.ingest_token_prefix = prefix
+    conn.ingest_token_revoked_at = None
+    conn.status = "connected"
+    db.commit()
+    db.refresh(conn)
+    res = _serialize_connection(conn)
+    res["newly_generated_ingest_token"] = raw
+    return res
+
+
+@router.post("/projects/{project_id}/monitoring/connections/{conn_id}/revoke-ingest-token")
+def revoke_otlp_ingest_token(
+    project_id: int,
+    conn_id: int,
+    db: Session = Depends(get_db),
+):
+    conn = _get_project_connection_or_404(db, project_id, conn_id)
+    conn.ingest_token_revoked_at = utcnow_naive()
+    conn.status = "not_configured"
+    db.commit()
+    db.refresh(conn)
+    return _serialize_connection(conn)
+
+
+@router.post("/projects/{project_id}/monitoring/connections/{conn_id}/test")
+def test_monitoring_connection(
+    project_id: int,
+    conn_id: int,
+    db: Session = Depends(get_db),
+):
+    shared_monitoring_limiter.check(db, f"mon_test:{project_id}:{conn_id}", max_requests=20)
+    conn = _get_project_connection_or_404(db, project_id, conn_id)
+    creds: dict[str, Any] = {}
+    if conn.encrypted_credentials:
+        try:
+            creds = decrypt_credentials(conn.encrypted_credentials)
+        except ValueError as exc:
+            conn.status = "error"
+            conn.last_error = str(exc)
+            db.commit()
+            return {"ok": False, "status": "error", "message": str(exc)}
+
+    adapter = get_adapter(conn.provider_code)
+    result = adapter.test_connection(conn, creds)
+    conn.status = result.status
+    conn.last_sync_at = utcnow_naive()
+    conn.last_error = None if result.ok else result.message
+    db.commit()
+    return {
+        "ok": result.ok,
+        "status": result.status,
+        "message": result.message,
+        "checked_at": to_iso_utc(conn.last_sync_at),
+    }
+
+
+@router.get("/projects/{project_id}/monitoring/overview")
+def get_monitoring_overview(
+    project_id: int,
+    time_range: str = Query("24h", alias="range"),
+    env: str = Query("all"),
+    db: Session = Depends(get_db),
+):
+    project = get_project_or_404(db, project_id)
+    hours = _RANGE_HOURS.get(time_range, 24)
+    since = utcnow_naive() - timedelta(hours=hours)
+
+    conn_q = db.query(ProjectMonitoringConnection).filter(
+        ProjectMonitoringConnection.project_id == project.id
+    )
+    if env != "all":
+        conn_q = conn_q.filter(ProjectMonitoringConnection.environment == env)
+    connections = conn_q.all()
+
+    if not connections:
+        return {
+            "project_id": project.id,
+            "project_name": project.name,
+            "time_range": time_range,
+            "environment": env,
+            "health_status": "no_sources",
+            "connected_count": 0,
+            "connections": [],
+            "metrics": {},
+            "latest_deployment": None,
+            "open_incidents_count": 0,
+            "recent_correlations": [],
+            "clock_skew_tolerance_seconds": CLOCK_SKEW_TOLERANCE_SECONDS,
+            "retention_policy": {
+                "max_logs": MAX_LOG_ENTRIES_PER_PROJECT,
+                "max_traces": MAX_TRACES_PER_PROJECT,
+                "max_metric_points_per_series": MAX_METRIC_POINTS_PER_SERIES,
+                "retention_days": RETENTION_DAYS_DEFAULT,
+            },
+            "note": "No monitoring sources connected yet. Real metrics appear only after connecting verified providers.",
+        }
+
+    # Strictly pull real stored rows within window (never fabricate dummy metrics)
+    def _latest_metric(name: str) -> dict[str, Any] | None:
+        mq = db.query(MonitoringMetricPoint).filter(
+            MonitoringMetricPoint.project_id == project.id,
+            MonitoringMetricPoint.metric_name == name,
+            MonitoringMetricPoint.recorded_at >= since,
+        )
+        if env != "all":
+            mq = mq.filter(MonitoringMetricPoint.environment == env)
+        pt = mq.order_by(desc(MonitoringMetricPoint.recorded_at)).first()
+        if pt is None:
+            return None
+        return {
+            "value": float(pt.value),
+            "unit": pt.unit,
+            "provider_code": pt.provider_code,
+            "is_sampled": bool(pt.is_sampled),
+            "sample_rate": float(pt.sample_rate) if pt.sample_rate is not None else None,
+            "recorded_at": to_iso_utc(pt.recorded_at),
+            "source_ref": pt.source_ref,
+        }
+
+    dep_q = db.query(MonitoringDeployment).filter(
+        MonitoringDeployment.project_id == project.id,
+        MonitoringDeployment.deployed_at >= since,
+    )
+    inc_q = db.query(MonitoringIncident).filter(
+        MonitoringIncident.project_id == project.id,
+        MonitoringIncident.status == "open",
+    )
+    corr_q = db.query(MonitoringCorrelation).filter(
+        MonitoringCorrelation.project_id == project.id,
+        MonitoringCorrelation.window_end >= since,
+    )
+    log_q = db.query(MonitoringLogEntry).filter(
+        MonitoringLogEntry.project_id == project.id,
+        MonitoringLogEntry.logged_at >= since,
+    )
+    trace_q = db.query(MonitoringTrace).filter(
+        MonitoringTrace.project_id == project.id,
+        MonitoringTrace.started_at >= since,
+    )
+    pa_q = db.query(MonitoringProductAnalytics).filter(
+        MonitoringProductAnalytics.project_id == project.id
+    )
+    if env != "all":
+        dep_q = dep_q.filter(MonitoringDeployment.environment == env)
+        inc_q = inc_q.filter(MonitoringIncident.environment == env)
+        corr_q = corr_q.filter(MonitoringCorrelation.environment == env)
+        log_q = log_q.filter(MonitoringLogEntry.environment == env)
+        trace_q = trace_q.filter(MonitoringTrace.environment == env)
+        pa_q = pa_q.filter(MonitoringProductAnalytics.environment == env)
+
+    latest_dep = dep_q.order_by(desc(MonitoringDeployment.deployed_at)).first()
+    open_inc_count = inc_q.count()
+    crit_open = inc_q.filter(MonitoringIncident.severity == "critical").count()
+    recent_corr = corr_q.order_by(desc(MonitoringCorrelation.window_end)).limit(5).all()
+    latest_pa = pa_q.order_by(desc(MonitoringProductAnalytics.fetched_at)).first()
+
+    metrics_map = {
+        k: _latest_metric(k)
+        for k in (
+            "uptime_pct",
+            "active_users",
+            "http_requests",
+            "api_latency_p95_ms",
+            "error_rate_pct",
+            "cpu_pct",
+            "ram_pct",
+            "db_latency_ms",
+        )
+    }
+    has_any_data = any(v is not None for v in metrics_map.values()) or latest_dep is not None or latest_pa is not None
+    if crit_open > 0:
+        health = "critical"
+    elif open_inc_count > 0:
+        health = "degraded"
+    elif has_any_data:
+        health = "healthy"
+    else:
+        health = "awaiting_data"
+
+    return {
+        "project_id": project.id,
+        "project_name": project.name,
+        "time_range": time_range,
+        "environment": env,
+        "health_status": health,
+        "connected_count": len(connections),
+        "connections": [_serialize_connection(c) for c in connections],
+        "metrics": metrics_map,
+        "latest_deployment": (
+            {
+                "id": latest_dep.id,
+                "provider_code": latest_dep.provider_code,
+                "status": latest_dep.status,
+                "commit_sha": latest_dep.commit_sha,
+                "branch": latest_dep.branch,
+                "release_tag": latest_dep.release_tag,
+                "deployed_at": to_iso_utc(latest_dep.deployed_at),
+                "url": latest_dep.url,
+            }
+            if latest_dep
+            else None
+        ),
+        "open_incidents_count": open_inc_count,
+        "logs_count": log_q.count(),
+        "traces_count": trace_q.count(),
+        "product_analytics": (
+            {
+                "visitors": latest_pa.visitors,
+                "active_users": latest_pa.active_users,
+                "sessions": latest_pa.sessions,
+                "total_events": latest_pa.total_events,
+                "fetched_at": to_iso_utc(latest_pa.fetched_at),
+            }
+            if latest_pa
+            else None
+        ),
+        "recent_correlations": [
+            {
+                "id": co.id,
+                "title": co.title,
+                "confidence": co.confidence,
+                "evidence_summary": co.evidence_summary,
+                "clock_skew_tolerance_seconds": co.clock_skew_tolerance_seconds,
+                "sampling_note": co.sampling_note,
+                "window_start": to_iso_utc(co.window_start),
+                "window_end": to_iso_utc(co.window_end),
+            }
+            for co in recent_corr
+        ],
+        "clock_skew_tolerance_seconds": CLOCK_SKEW_TOLERANCE_SECONDS,
+        "retention_policy": {
+            "max_logs": MAX_LOG_ENTRIES_PER_PROJECT,
+            "max_traces": MAX_TRACES_PER_PROJECT,
+            "max_metric_points_per_series": MAX_METRIC_POINTS_PER_SERIES,
+            "retention_days": RETENTION_DAYS_DEFAULT,
+        },
+    }
+

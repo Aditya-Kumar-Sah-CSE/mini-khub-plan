@@ -9,6 +9,7 @@ import { ClientWorkspacePage } from '../pages/ClientWorkspacePage';
 import { DashboardPage } from '../pages/DashboardPage';
 import { FeaturesPage } from '../pages/FeaturesPage';
 import { InfrastructurePage } from '../pages/InfrastructurePage';
+import { MonitoringPage } from '../pages/MonitoringPage';
 import { PaymentsPage } from '../pages/PaymentsPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { TasksPage } from '../pages/TasksPage';
@@ -1439,6 +1440,146 @@ describe('BuildFlow Component & API Integration Tests', () => {
 
     await user.click(screen.getByRole('tab', { name: /Checklist/i }));
     expect(screen.getByText('Domain purchased')).toBeInTheDocument();
+  });
+
+  it('MonitoringPage shows honest no_sources state, capabilities matrix, and one-time OTLP token', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'getProjectDetail').mockResolvedValue(sampleProjectDetail);
+    vi.spyOn(apiClient, 'getMonitoringCapabilities').mockResolvedValue({
+      providers: [
+        {
+          provider_code: 'opentelemetry',
+          name: 'OpenTelemetry (OTLP)',
+          category: 'traces',
+          phase: 4,
+          requires_base_url: false,
+          auth_method: 'Per-project SHA-256 hashed ingest token',
+          required_permissions: ['ingest_only'],
+          rate_limit: 'Shared DB-backed rate limiter',
+          available_metrics: ['api_latency_p95_ms', 'db_latency_ms'],
+          unavailable_metrics: ['historical_pull_without_tempo_prometheus'],
+          docs_url: 'https://opentelemetry.io/docs/specs/otlp/',
+          notes: 'OTLP/HTTP JSON supported in Phase 4.',
+        },
+        {
+          provider_code: 'grafana_cloud',
+          name: 'Grafana',
+          category: 'dashboards',
+          phase: 5,
+          requires_base_url: true,
+          auth_method: 'Service Account Token',
+          required_permissions: ['dashboards:read'],
+          rate_limit: 'Self-hosted',
+          available_metrics: ['dashboards'],
+          unavailable_metrics: ['direct_browser_token_embed'],
+          docs_url: 'https://grafana.com/docs/grafana/latest/developers/http_api/',
+          notes: 'Server-side proxy ONLY.',
+        },
+      ],
+      otlp_protocols: {
+        otlp_http_json: {
+          supported: true,
+          content_type: 'application/json',
+          notes: 'Native receiver in Phase 4.',
+        },
+        otlp_http_protobuf: {
+          supported: false,
+          content_type: 'application/x-protobuf',
+          notes: 'Optional protobuf packages not installed.',
+        },
+        otlp_grpc: {
+          supported: false,
+          content_type: 'application/grpc',
+          notes: 'Not supported on standard HTTP PaaS.',
+        },
+      },
+      retention_policy: {
+        max_log_entries_per_project: 500,
+        max_traces_per_project: 200,
+        max_metric_points_per_series: 1000,
+        retention_days_default: 30,
+        clock_skew_tolerance_seconds: 120,
+      },
+      security: {
+        rate_limiter: 'shared_db_sliding_window',
+        grafana_access_mode: 'server_side_proxy_only',
+        dedicated_encryption_key: true,
+        secret_storage_note: 'Encrypted at rest via Fernet.',
+      },
+    });
+    vi.spyOn(apiClient, 'listMonitoringConnections').mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
+      project_id: 1,
+      project_name: 'NovaMart E-Commerce',
+      time_range: '24h',
+      environment: 'all',
+      health_status: 'no_sources',
+      connected_count: 0,
+      connections: [],
+      metrics: {},
+      latest_deployment: null,
+      open_incidents_count: 0,
+      recent_correlations: [],
+      clock_skew_tolerance_seconds: 120,
+      retention_policy: {
+        max_logs: 500,
+        max_traces: 200,
+        max_metric_points_per_series: 1000,
+        retention_days: 30,
+      },
+    });
+    const createSpy = vi.spyOn(apiClient, 'createMonitoringConnection').mockResolvedValue({
+      id: 42,
+      project_id: 1,
+      provider_id: 10,
+      provider_code: 'opentelemetry',
+      provider_name: 'OpenTelemetry (OTLP)',
+      category: 'traces',
+      environment: 'prod',
+      display_name: 'Prod API OTel',
+      base_url: null,
+      external_org: null,
+      external_project_id: null,
+      service_name: 'api',
+      credentials_configured: false,
+      credentials_updated_at: null,
+      has_active_ingest_token: true,
+      ingest_token_prefix: 'bf_otel_abcd12...',
+      status: 'connected',
+      poll_interval_minutes: 15,
+      last_sync_at: null,
+      last_error: null,
+      capabilities: {},
+      enabled: true,
+      created_at: '2026-12-22T10:00:00Z',
+      updated_at: '2026-12-22T10:00:00Z',
+      newly_generated_ingest_token: 'bf_otel_once_only_token_value',
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/projects/1/monitoring']}>
+        <Routes>
+          <Route path="/projects/:projectId/monitoring" element={<MonitoringPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Unified Monitoring & Observability')).toBeInTheDocument();
+    expect(screen.getByText('No connected sources')).toBeInTheDocument();
+    expect(screen.getAllByText('Unavailable').length).toBeGreaterThanOrEqual(8);
+
+    await user.click(screen.getByRole('tab', { name: /Integrations/i }));
+    expect(screen.getByText(/server_side_proxy_only/i)).toBeInTheDocument();
+    expect(screen.getByText('OTLP/HTTP JSON')).toBeInTheDocument();
+    expect(screen.getByText('OTLP/gRPC')).toBeInTheDocument();
+    expect(screen.getByText('Supported Provider Capability Matrix (2)')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Add Connection/i }));
+    await user.type(screen.getByLabelText(/Display Name/i), 'Prod API OTel');
+    await user.click(screen.getByRole('button', { name: 'Save Connection' }));
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('bf_otel_once_only_token_value')).toBeInTheDocument();
   });
 });
 

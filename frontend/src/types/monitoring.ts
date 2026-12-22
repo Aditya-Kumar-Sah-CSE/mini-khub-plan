@@ -1,0 +1,154 @@
+export type MonitoringEnvironment = 'prod' | 'staging' | 'dev';
+export type MonitoringTimeRange = '1h' | '24h' | '7d' | '30d' | '90d';
+
+export interface MonitoringProviderCapability {
+  provider_code: string;
+  name: string;
+  category: string;
+  phase: number;
+  requires_base_url: boolean;
+  auth_method: string;
+  required_permissions: string[];
+  rate_limit: string;
+  available_metrics: string[];
+  unavailable_metrics: string[];
+  docs_url: string;
+  notes: string;
+}
+
+export interface OtlpProtocolSupport {
+  supported: boolean;
+  content_type: string;
+  endpoint_pattern?: string;
+  notes: string;
+}
+
+export interface MonitoringCapabilitiesPayload {
+  providers: MonitoringProviderCapability[];
+  otlp_protocols: {
+    otlp_http_json: OtlpProtocolSupport;
+    otlp_http_protobuf: OtlpProtocolSupport;
+    otlp_grpc: OtlpProtocolSupport;
+  };
+  retention_policy: {
+    max_log_entries_per_project: number;
+    max_traces_per_project: number;
+    max_metric_points_per_series: number;
+    retention_days_default: number;
+    clock_skew_tolerance_seconds: number;
+  };
+  security: {
+    rate_limiter: string;
+    grafana_access_mode: string;
+    dedicated_encryption_key: boolean;
+    secret_storage_note: string;
+  };
+}
+
+export interface MonitoringConnection {
+  id: number;
+  project_id: number;
+  provider_id: number | null;
+  provider_code: string;
+  provider_name: string;
+  category: string;
+  environment: MonitoringEnvironment;
+  display_name: string;
+  base_url: string | null;
+  external_org: string | null;
+  external_project_id: string | null;
+  service_name: string | null;
+  credentials_configured: boolean;
+  credentials_updated_at: string | null;
+  has_active_ingest_token: boolean;
+  ingest_token_prefix: string | null;
+  status: 'connected' | 'not_configured' | 'error' | 'pending_phase' | string;
+  poll_interval_minutes: number;
+  last_sync_at: string | null;
+  last_error: string | null;
+  capabilities: Partial<MonitoringProviderCapability>;
+  enabled: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+  newly_generated_ingest_token?: string;
+}
+
+export interface MonitoringMetricValue {
+  value: number;
+  unit: string | null;
+  provider_code: string;
+  is_sampled: boolean;
+  sample_rate: number | null;
+  recorded_at: string | null;
+  source_ref: string | null;
+}
+
+export interface MonitoringOverviewPayload {
+  project_id: number;
+  project_name: string;
+  time_range: MonitoringTimeRange;
+  environment: string;
+  health_status: 'no_sources' | 'awaiting_data' | 'healthy' | 'degraded' | 'critical' | string;
+  connected_count: number;
+  connections: MonitoringConnection[];
+  metrics: Record<string, MonitoringMetricValue | null>;
+  latest_deployment: {
+    id: number;
+    provider_code: string;
+    status: string;
+    commit_sha: string | null;
+    branch: string | null;
+    release_tag: string | null;
+    deployed_at: string | null;
+    url: string | null;
+  } | null;
+  open_incidents_count: number;
+  logs_count?: number;
+  traces_count?: number;
+  product_analytics?: {
+    visitors: number | null;
+    active_users: number | null;
+    sessions: number | null;
+    total_events: number | null;
+    fetched_at: string | null;
+  } | null;
+  recent_correlations: Array<{
+    id: number;
+    title: string;
+    confidence: string;
+    evidence_summary: string;
+    clock_skew_tolerance_seconds: number;
+    sampling_note: string | null;
+    window_start: string | null;
+    window_end: string | null;
+  }>;
+  clock_skew_tolerance_seconds: number;
+  retention_policy: {
+    max_logs: number;
+    max_traces: number;
+    max_metric_points_per_series: number;
+    retention_days: number;
+  };
+  note?: string;
+}
+
+export interface MonitoringConnectionCreatePayload {
+  provider_code: string;
+  environment: MonitoringEnvironment;
+  display_name: string;
+  base_url?: string | null;
+  external_org?: string | null;
+  external_project_id?: string | null;
+  service_name?: string | null;
+  poll_interval_minutes?: number;
+  credentials?: Record<string, string>;
+  enabled?: boolean;
+}
+
+export interface MonitoringConnectionTestResult {
+  ok: boolean;
+  status: string;
+  message: string;
+  checked_at?: string | null;
+}
+

@@ -69,6 +69,7 @@ export const ProjectSubNav: React.FC<ProjectSubNavProps> = ({
     { to: `${basePath}/timeline`, label: 'Timeline' },
     { to: `${basePath}/payments`, label: 'Payments' },
     { to: `${basePath}/infrastructure`, label: 'Infrastructure & Cost' },
+    { to: `${basePath}/monitoring`, label: 'Monitoring' },
     { to: `${basePath}/activity`, label: 'Activity' },
   ];
 

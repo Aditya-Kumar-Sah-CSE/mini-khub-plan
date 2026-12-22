@@ -33,6 +33,13 @@ import type {
   InfraSyncResponse,
   InfraWorkspaceData,
 } from '../types/infrastructure';
+import type {
+  MonitoringCapabilitiesPayload,
+  MonitoringConnection,
+  MonitoringConnectionCreatePayload,
+  MonitoringConnectionTestResult,
+  MonitoringOverviewPayload,
+} from '../types/monitoring';
 import type { Task, TaskListResponse, TaskPriority, TaskStatus } from '../types/task';
 
 export function normalizeApiBaseUrl(raw?: string): string {
@@ -1068,6 +1075,82 @@ export const apiClient = {
     return requestJson<ClientInfraReport>(
       `/client/${encodeURIComponent(token)}/infrastructure-report`
     );
+  },
+
+  // --- Unified Monitoring & Observability (Phase 1) ---
+  getMonitoringCapabilities(): Promise<MonitoringCapabilitiesPayload> {
+    return requestJson<MonitoringCapabilitiesPayload>('/monitoring/capabilities');
+  },
+
+  listMonitoringConnections(projectId: number): Promise<{ items: MonitoringConnection[]; total: number }> {
+    return requestJson<{ items: MonitoringConnection[]; total: number }>(
+      `/projects/${projectId}/monitoring/connections`
+    );
+  },
+
+  createMonitoringConnection(
+    projectId: number,
+    payload: MonitoringConnectionCreatePayload
+  ): Promise<MonitoringConnection> {
+    return requestJson<MonitoringConnection>(`/projects/${projectId}/monitoring/connections`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateMonitoringConnection(
+    projectId: number,
+    connId: number,
+    payload: Partial<MonitoringConnectionCreatePayload>
+  ): Promise<MonitoringConnection> {
+    return requestJson<MonitoringConnection>(
+      `/projects/${projectId}/monitoring/connections/${connId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  deleteMonitoringConnection(projectId: number, connId: number): Promise<void> {
+    return requestJson<void>(`/projects/${projectId}/monitoring/connections/${connId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  rotateOtelIngestToken(projectId: number, connId: number): Promise<MonitoringConnection> {
+    return requestJson<MonitoringConnection>(
+      `/projects/${projectId}/monitoring/connections/${connId}/rotate-ingest-token`,
+      { method: 'POST' }
+    );
+  },
+
+  revokeOtelIngestToken(projectId: number, connId: number): Promise<MonitoringConnection> {
+    return requestJson<MonitoringConnection>(
+      `/projects/${projectId}/monitoring/connections/${connId}/revoke-ingest-token`,
+      { method: 'POST' }
+    );
+  },
+
+  testMonitoringConnection(
+    projectId: number,
+    connId: number
+  ): Promise<MonitoringConnectionTestResult> {
+    return requestJson<MonitoringConnectionTestResult>(
+      `/projects/${projectId}/monitoring/connections/${connId}/test`,
+      { method: 'POST' }
+    );
+  },
+
+  getMonitoringOverview(
+    projectId: number,
+    params?: { range?: string; env?: string }
+  ): Promise<MonitoringOverviewPayload> {
+    const qs = new URLSearchParams();
+    if (params?.range) qs.set('range', params.range);
+    if (params?.env) qs.set('env', params.env);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<MonitoringOverviewPayload>(`/projects/${projectId}/monitoring/overview${suffix}`);
   },
 };
 

@@ -9,6 +9,7 @@ from app.api.routes import (
     client_access,
     features,
     infrastructure,
+    monitoring,
     payments,
     projects,
     task,
@@ -78,4 +79,11 @@ app.include_router(
     infrastructure.client_router,
     prefix="/api/v1",
     tags=["Client Infrastructure Report"],
+)
+# Phase 1 Unified Monitoring & Observability (dev_auth protected)
+app.include_router(
+    monitoring.router,
+    prefix="/api/v1",
+    tags=["Monitoring & Observability"],
+    dependencies=dev_auth,
 )
