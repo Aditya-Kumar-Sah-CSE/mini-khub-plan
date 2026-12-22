@@ -26,7 +26,7 @@ interface MonitoringIntegrationsTabProps {
   onRefresh: (message: string) => void;
 }
 
-const DEPLOY_CODES = new Set(['github', 'vercel', 'render', 'railway']);
+const DEPLOY_CODES = new Set(['github', 'vercel', 'render', 'railway', 'sentry']);
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   connected: { label: 'Connected', cls: 'bg-success-container text-on-success-container' },

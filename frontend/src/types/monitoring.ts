@@ -194,3 +194,44 @@ export interface MonitoringDeploymentsResponse {
   connected_deploy_sources: MonitoringConnection[];
 }
 
+export interface MonitoringIncidentItem {
+  id: number;
+  connection_id: number;
+  provider_code: string;
+  provider_name: string;
+  environment: string;
+  service_name: string | null;
+  external_id: string;
+  incident_type: string;
+  severity: 'critical' | 'warning' | 'info' | string;
+  status: 'open' | 'acknowledged' | 'resolved' | string;
+  title: string;
+  message: string | null;
+  affected_users: number | null;
+  event_count: number | null;
+  release_tag: string | null;
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  resolved_at: string | null;
+  linked_task_id: number | null;
+  source_url: string | null;
+}
+
+export interface MonitoringIncidentsResponse {
+  items: MonitoringIncidentItem[];
+  total: number;
+  open_count: number;
+  time_range: MonitoringTimeRange;
+  environment: string;
+  status_filter: string;
+  severity_filter: string;
+  connected_incident_sources: MonitoringConnection[];
+}
+
+export interface CreateIncidentTaskResponse {
+  already_exists: boolean;
+  incident_id: number;
+  task_id: number;
+  title: string;
+}
+

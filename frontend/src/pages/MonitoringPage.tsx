@@ -4,6 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import { ErrorBanner, LoadingSkeleton, ToastBanner } from '../components/common/FeedbackStates';
 import { WorkspaceShell } from '../components/layout/WorkspaceShell';
 import { MonitoringDeploymentsTab } from '../components/monitoring/MonitoringDeploymentsTab';
+import { MonitoringIncidentsTab } from '../components/monitoring/MonitoringIncidentsTab';
 import { MonitoringIntegrationsTab } from '../components/monitoring/MonitoringIntegrationsTab';
 import { MonitoringOverviewShell } from '../components/monitoring/MonitoringOverviewShell';
 import { EditProjectModal } from '../components/projects/EditProjectModal';
@@ -16,6 +17,7 @@ import type {
   MonitoringConnection,
   MonitoringDeploymentsResponse,
   MonitoringEnvironment,
+  MonitoringIncidentsResponse,
   MonitoringOverviewPayload,
   MonitoringTimeRange,
 } from '../types/monitoring';
@@ -24,15 +26,9 @@ import { extractErrorMessage } from '../utils/format';
 type MonitoringSubTab = 'overview' | 'integrations' | 'deployments' | 'incidents' | 'logs' | 'analytics';
 
 const PENDING_TABS: Record<
-  Exclude<MonitoringSubTab, 'overview' | 'integrations' | 'deployments'>,
+  Exclude<MonitoringSubTab, 'overview' | 'integrations' | 'deployments' | 'incidents'>,
   { title: string; phase: string; description: string }
 > = {
-  incidents: {
-    title: 'Incidents & Uptime',
-    phase: 'Phases 3 & 7',
-    description:
-      'Sentry error issues and Uptime Kuma availability monitors will appear here once those adapters are enabled.',
-  },
   logs: {
     title: 'Logs & Distributed Traces',
     phase: 'Phases 4 & 5',
@@ -56,7 +52,10 @@ export const MonitoringPage: React.FC = () => {
   const [connections, setConnections] = useState<MonitoringConnection[]>([]);
   const [overview, setOverview] = useState<MonitoringOverviewPayload | null>(null);
   const [deployments, setDeployments] = useState<MonitoringDeploymentsResponse | null>(null);
+  const [incidents, setIncidents] = useState<MonitoringIncidentsResponse | null>(null);
   const [deployProviderFilter, setDeployProviderFilter] = useState<string>('all');
+  const [incidentStatusFilter, setIncidentStatusFilter] = useState<string>('all');
+  const [incidentSeverityFilter, setIncidentSeverityFilter] = useState<string>('all');
   const [timeRange, setTimeRange] = useState<MonitoringTimeRange>('24h');
   const [environment, setEnvironment] = useState<MonitoringEnvironment | 'all'>('all');
   const [activeTab, setActiveTab] = useState<MonitoringSubTab>('overview');
@@ -70,31 +69,40 @@ export const MonitoringPage: React.FC = () => {
     async (
       range: MonitoringTimeRange = timeRange,
       env: MonitoringEnvironment | 'all' = environment,
-      provider: string = deployProviderFilter
+      provider: string = deployProviderFilter,
+      incStatus: string = incidentStatusFilter,
+      incSeverity: string = incidentSeverityFilter
     ) => {
       if (!pid) return;
       setLoading(true);
       setError(null);
       try {
-        const [detail, caps, conns, ov, deps] = await Promise.all([
+        const [detail, caps, conns, ov, deps, incs] = await Promise.all([
           apiClient.getProjectDetail(pid),
           apiClient.getMonitoringCapabilities(),
           apiClient.listMonitoringConnections(pid),
           apiClient.getMonitoringOverview(pid, { range, env }),
           apiClient.listMonitoringDeployments(pid, { range, env, provider }),
+          apiClient.listMonitoringIncidents(pid, {
+            range,
+            env,
+            status: incStatus,
+            severity: incSeverity,
+          }),
         ]);
         setProjectDetail(detail);
         setCapabilities(caps);
         setConnections(conns.items);
         setOverview(ov);
         setDeployments(deps);
+        setIncidents(incs);
       } catch (err) {
         setError(extractErrorMessage(err, 'Unable to load monitoring workspace.'));
       } finally {
         setLoading(false);
       }
     },
-    [pid, timeRange, environment, deployProviderFilter]
+    [pid, timeRange, environment, deployProviderFilter, incidentStatusFilter, incidentSeverityFilter]
   );
 
   useEffect(() => {
@@ -110,14 +118,21 @@ export const MonitoringPage: React.FC = () => {
         env: environment,
         provider: deployProviderFilter,
       }),
+      apiClient.listMonitoringIncidents(pid, {
+        range: timeRange,
+        env: environment,
+        status: incidentStatusFilter,
+        severity: incidentSeverityFilter,
+      }),
     ])
-      .then(([detail, caps, conns, ov, deps]) => {
+      .then(([detail, caps, conns, ov, deps, incs]) => {
         if (!active) return;
         setProjectDetail(detail);
         setCapabilities(caps);
         setConnections(conns.items);
         setOverview(ov);
         setDeployments(deps);
+        setIncidents(incs);
         setError(null);
       })
       .catch((err) => {
@@ -130,19 +145,22 @@ export const MonitoringPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [pid, timeRange, environment, deployProviderFilter]);
+  }, [pid, timeRange, environment, deployProviderFilter, incidentStatusFilter, incidentSeverityFilter]);
 
   const tabs: Array<{ id: MonitoringSubTab; label: string }> = [
     { id: 'overview', label: 'Overview' },
     { id: 'integrations', label: `Integrations (${connections.length})` },
     { id: 'deployments', label: `Deployments (${deployments?.total ?? 0})` },
-    { id: 'incidents', label: 'Incidents' },
+    { id: 'incidents', label: `Incidents (${incidents?.open_count ?? 0})` },
     { id: 'logs', label: 'Logs & Traces' },
     { id: 'analytics', label: 'Product Analytics' },
   ];
 
   const pendingMeta =
-    activeTab !== 'overview' && activeTab !== 'integrations' && activeTab !== 'deployments'
+    activeTab !== 'overview' &&
+    activeTab !== 'integrations' &&
+    activeTab !== 'deployments' &&
+    activeTab !== 'incidents'
       ? PENDING_TABS[activeTab]
       : null;
 
@@ -243,6 +261,26 @@ export const MonitoringPage: React.FC = () => {
               onTimeRangeChange={setTimeRange}
               onEnvironmentChange={setEnvironment}
               onProviderFilterChange={setDeployProviderFilter}
+              onRefresh={(msg) => {
+                setToast(msg);
+                loadAll();
+              }}
+              onGoToIntegrations={() => setActiveTab('integrations')}
+            />
+          )}
+
+          {activeTab === 'incidents' && (
+            <MonitoringIncidentsTab
+              projectId={pid}
+              data={incidents}
+              timeRange={timeRange}
+              environment={environment}
+              statusFilter={incidentStatusFilter}
+              severityFilter={incidentSeverityFilter}
+              onTimeRangeChange={setTimeRange}
+              onEnvironmentChange={setEnvironment}
+              onStatusFilterChange={setIncidentStatusFilter}
+              onSeverityFilterChange={setIncidentSeverityFilter}
               onRefresh={(msg) => {
                 setToast(msg);
                 loadAll();

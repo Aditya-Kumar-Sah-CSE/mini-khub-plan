@@ -1516,6 +1516,16 @@ describe('BuildFlow Component & API Integration Tests', () => {
       provider: 'all',
       connected_deploy_sources: [],
     });
+    vi.spyOn(apiClient, 'listMonitoringIncidents').mockResolvedValue({
+      items: [],
+      total: 0,
+      open_count: 0,
+      time_range: '24h',
+      environment: 'all',
+      status_filter: 'all',
+      severity_filter: 'all',
+      connected_incident_sources: [],
+    });
     vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
       project_id: 1,
       project_name: 'NovaMart E-Commerce',
@@ -1683,6 +1693,16 @@ describe('BuildFlow Component & API Integration Tests', () => {
       provider: 'all',
       connected_deploy_sources: [renderConn],
     });
+    vi.spyOn(apiClient, 'listMonitoringIncidents').mockResolvedValue({
+      items: [],
+      total: 0,
+      open_count: 0,
+      time_range: '24h',
+      environment: 'all',
+      status_filter: 'all',
+      severity_filter: 'all',
+      connected_incident_sources: [],
+    });
     vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
       project_id: 1,
       project_name: 'NovaMart E-Commerce',
@@ -1739,6 +1759,157 @@ describe('BuildFlow Component & API Integration Tests', () => {
 
     await user.click(screen.getByRole('button', { name: /Sync Render/i }));
     await waitFor(() => expect(syncSpy).toHaveBeenCalledWith(1, 7));
+  });
+
+  it('MonitoringPage Incidents tab displays Sentry issues and creates a linked Task', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'getProjectDetail').mockResolvedValue(sampleProjectDetail);
+    vi.spyOn(apiClient, 'getMonitoringCapabilities').mockResolvedValue({
+      providers: [
+        {
+          provider_code: 'sentry',
+          name: 'Sentry',
+          category: 'errors',
+          phase: 3,
+          requires_base_url: false,
+          auth_method: 'Bearer Auth Token',
+          required_permissions: ['project:read', 'event:read'],
+          rate_limit: '~40 req/sec',
+          available_metrics: ['errors', 'affected_users'],
+          unavailable_metrics: ['raw_cpu_ram'],
+          docs_url: 'https://docs.sentry.io/api/',
+          notes: 'Read-only.',
+        },
+      ],
+      otlp_protocols: {
+        otlp_http_json: { supported: true, content_type: 'application/json', notes: '' },
+        otlp_http_protobuf: { supported: false, content_type: 'application/x-protobuf', notes: '' },
+        otlp_grpc: { supported: false, content_type: 'application/grpc', notes: '' },
+      },
+      retention_policy: {
+        max_log_entries_per_project: 500,
+        max_traces_per_project: 200,
+        max_metric_points_per_series: 1000,
+        retention_days_default: 30,
+        clock_skew_tolerance_seconds: 120,
+      },
+      security: {
+        rate_limiter: 'shared_db_sliding_window',
+        grafana_access_mode: 'server_side_proxy_only',
+        dedicated_encryption_key: true,
+        secret_storage_note: 'Encrypted.',
+      },
+    });
+    const sentryConn = {
+      id: 9,
+      project_id: 1,
+      provider_id: 11,
+      provider_code: 'sentry',
+      provider_name: 'Sentry',
+      category: 'errors',
+      environment: 'prod' as const,
+      display_name: 'Sentry Prod',
+      base_url: null,
+      external_org: 'acme',
+      external_project_id: 'web',
+      service_name: 'web',
+      credentials_configured: true,
+      credentials_updated_at: null,
+      has_active_ingest_token: false,
+      ingest_token_prefix: null,
+      status: 'connected',
+      poll_interval_minutes: 15,
+      last_sync_at: '2026-12-22T10:00:00Z',
+      last_error: null,
+      capabilities: {},
+      enabled: true,
+      created_at: '2026-12-22T10:00:00Z',
+      updated_at: '2026-12-22T10:00:00Z',
+    };
+    vi.spyOn(apiClient, 'listMonitoringConnections').mockResolvedValue({ items: [sentryConn], total: 1 });
+    vi.spyOn(apiClient, 'listMonitoringDeployments').mockResolvedValue({
+      items: [],
+      total: 0,
+      time_range: '24h',
+      environment: 'all',
+      provider: 'all',
+      connected_deploy_sources: [],
+    });
+    vi.spyOn(apiClient, 'listMonitoringIncidents').mockResolvedValue({
+      items: [
+        {
+          id: 33,
+          connection_id: 9,
+          provider_code: 'sentry',
+          provider_name: 'Sentry',
+          environment: 'prod',
+          service_name: 'web',
+          external_id: 'snt:55',
+          incident_type: 'error',
+          severity: 'critical',
+          status: 'open',
+          title: 'TypeError: Cannot read properties of null',
+          message: 'checkout submit crash',
+          affected_users: 12,
+          event_count: 88,
+          release_tag: 'v3.0.0',
+          first_seen_at: '2026-12-22T09:00:00Z',
+          last_seen_at: '2026-12-22T10:00:00Z',
+          resolved_at: null,
+          linked_task_id: null,
+          source_url: 'https://sentry.io/organizations/acme/issues/55/',
+        },
+      ],
+      total: 1,
+      open_count: 1,
+      time_range: '24h',
+      environment: 'all',
+      status_filter: 'all',
+      severity_filter: 'all',
+      connected_incident_sources: [sentryConn],
+    });
+    vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
+      project_id: 1,
+      project_name: 'NovaMart E-Commerce',
+      time_range: '24h',
+      environment: 'all',
+      health_status: 'critical',
+      connected_count: 1,
+      connections: [sentryConn],
+      metrics: {},
+      latest_deployment: null,
+      open_incidents_count: 1,
+      recent_correlations: [],
+      clock_skew_tolerance_seconds: 120,
+      retention_policy: {
+        max_logs: 500,
+        max_traces: 200,
+        max_metric_points_per_series: 1000,
+        retention_days: 30,
+      },
+    });
+    const taskSpy = vi.spyOn(apiClient, 'createTaskFromIncident').mockResolvedValue({
+      already_exists: false,
+      incident_id: 33,
+      task_id: 101,
+      title: '[SENTRY] TypeError: Cannot read properties of null',
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/projects/1/monitoring']}>
+        <Routes>
+          <Route path="/projects/:projectId/monitoring" element={<MonitoringPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await user.click(await screen.findByRole('tab', { name: /Incidents \(1\)/i }));
+    expect(screen.getByText('TypeError: Cannot read properties of null')).toBeInTheDocument();
+    expect(screen.getByText('Events: 88')).toBeInTheDocument();
+    expect(screen.getByText('Affected users: 12')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Create Task/i }));
+    await waitFor(() => expect(taskSpy).toHaveBeenCalledWith(1, 33));
   });
 });
 

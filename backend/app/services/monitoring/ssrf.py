@@ -93,13 +93,14 @@ def validate_monitoring_url(
     if not allow_local and hostname in ("localhost", "metadata.google.internal", "metadata"):
         raise SSRFBlockedError(f"Blocked restricted hostname: {hostname}")
 
-    # Direct IP literal check before DNS lookup
+    # Direct IP literal check before DNS lookup (keep _check_ip outside try so SSRFBlockedError propagates)
     try:
         ipaddress.ip_address(hostname)
-        _check_ip(hostname, allow_local)
-        return cleaned
     except ValueError:
         pass
+    else:
+        _check_ip(hostname, allow_local)
+        return cleaned
 
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:

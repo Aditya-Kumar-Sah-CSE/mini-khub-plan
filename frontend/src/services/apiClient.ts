@@ -34,11 +34,13 @@ import type {
   InfraWorkspaceData,
 } from '../types/infrastructure';
 import type {
+  CreateIncidentTaskResponse,
   MonitoringCapabilitiesPayload,
   MonitoringConnection,
   MonitoringConnectionCreatePayload,
   MonitoringConnectionTestResult,
   MonitoringDeploymentsResponse,
+  MonitoringIncidentsResponse,
   MonitoringOverviewPayload,
   MonitoringSyncResult,
 } from '../types/monitoring';
@@ -1202,6 +1204,32 @@ export const apiClient = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return requestJson<MonitoringDeploymentsResponse>(
       `/projects/${projectId}/monitoring/deployments${suffix}`
+    );
+  },
+
+  listMonitoringIncidents(
+    projectId: number,
+    params?: { range?: string; env?: string; status?: string; severity?: string; limit?: number }
+  ): Promise<MonitoringIncidentsResponse> {
+    const qs = new URLSearchParams();
+    if (params?.range) qs.set('range', params.range);
+    if (params?.env) qs.set('env', params.env);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.severity) qs.set('severity', params.severity);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<MonitoringIncidentsResponse>(
+      `/projects/${projectId}/monitoring/incidents${suffix}`
+    );
+  },
+
+  createTaskFromIncident(
+    projectId: number,
+    incidentId: number
+  ): Promise<CreateIncidentTaskResponse> {
+    return requestJson<CreateIncidentTaskResponse>(
+      `/projects/${projectId}/monitoring/incidents/${incidentId}/create-task`,
+      { method: 'POST' }
     );
   },
 

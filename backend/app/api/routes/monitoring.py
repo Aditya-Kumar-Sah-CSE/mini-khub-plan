@@ -25,6 +25,7 @@ from app.models.monitoring import (
     MonitoringTrace,
     ProjectMonitoringConnection,
 )
+from app.models.task import Task, TaskPriority, TaskStatus
 from app.schemas.monitoring import (
     MonitoringConnectionCreate,
     MonitoringConnectionUpdate,
@@ -40,6 +41,7 @@ from app.services.monitoring.deploy_adapters import (
     DEPLOY_PROVIDER_CODES,
     register_phase2_adapters,
 )
+from app.services.monitoring.sentry_adapter import register_phase3_adapters
 from app.services.monitoring.ssrf import SSRFBlockedError, validate_monitoring_url
 from app.services.monitoring.time_utils import (
     CLOCK_SKEW_TOLERANCE_SECONDS,
@@ -52,6 +54,10 @@ from app.services.monitoring.time_utils import (
 )
 
 register_phase2_adapters()
+register_phase3_adapters()
+
+INCIDENT_PROVIDER_CODES = frozenset({"sentry", "uptime_kuma", "grafana_cloud"})
+PHASE_READY_CODES = DEPLOY_PROVIDER_CODES | frozenset({"sentry"})
 
 router = APIRouter()
 
@@ -201,7 +207,7 @@ def create_monitoring_connection(
         status=(
             "connected"
             if code == "opentelemetry"
-            else ("not_configured" if not creds_ok else ("configured" if code in DEPLOY_PROVIDER_CODES else "pending_phase"))
+            else ("not_configured" if not creds_ok else ("configured" if code in PHASE_READY_CODES else "pending_phase"))
         ),
         poll_interval_minutes=payload.poll_interval_minutes,
         capabilities_json=cap,
@@ -372,7 +378,7 @@ def sync_monitoring_connection(
     conn.last_sync_at = now
     conn.last_error = None if result.status in ("connected", "pending_phase") else result.message
 
-    if result.deployments_saved > 0 or result.metrics_saved > 0:
+    if result.deployments_saved > 0 or result.metrics_saved > 0 or result.incidents_saved > 0:
         log_activity(
             db,
             project_id=conn.project_id,
@@ -458,6 +464,165 @@ def list_monitoring_deployments(
         "environment": env,
         "provider": provider,
         "connected_deploy_sources": [_serialize_connection(c) for c in deploy_conns],
+    }
+
+
+@router.get("/projects/{project_id}/monitoring/incidents")
+def list_monitoring_incidents(
+    project_id: int,
+    time_range: str = Query("30d", alias="range"),
+    env: str = Query("all"),
+    status_filter: str = Query("all", alias="status"),
+    severity: str = Query("all"),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    project = get_project_or_404(db, project_id)
+    hours = _RANGE_HOURS.get(time_range, 720)
+    since = utcnow_naive() - timedelta(hours=hours)
+
+    q = db.query(MonitoringIncident).filter(
+        MonitoringIncident.project_id == project.id,
+        MonitoringIncident.last_seen_at >= since,
+    )
+    if env != "all":
+        q = q.filter(MonitoringIncident.environment == env)
+    if status_filter != "all":
+        q = q.filter(MonitoringIncident.status == status_filter)
+    if severity != "all":
+        q = q.filter(MonitoringIncident.severity == severity)
+
+    total = q.count()
+    open_count = (
+        db.query(MonitoringIncident)
+        .filter(
+            MonitoringIncident.project_id == project.id,
+            MonitoringIncident.status == "open",
+        )
+        .count()
+    )
+    rows = q.order_by(desc(MonitoringIncident.last_seen_at), desc(MonitoringIncident.id)).limit(limit).all()
+
+    inc_conns = (
+        db.query(ProjectMonitoringConnection)
+        .filter(
+            ProjectMonitoringConnection.project_id == project.id,
+            ProjectMonitoringConnection.provider_code.in_(INCIDENT_PROVIDER_CODES),
+        )
+        .all()
+    )
+    return {
+        "items": [
+            {
+                "id": inc.id,
+                "connection_id": inc.connection_id,
+                "provider_code": inc.provider_code,
+                "provider_name": CAPABILITY_BY_CODE.get(inc.provider_code, {}).get("name", inc.provider_code),
+                "environment": inc.environment,
+                "service_name": inc.service_name,
+                "external_id": inc.external_id,
+                "incident_type": inc.incident_type,
+                "severity": inc.severity,
+                "status": inc.status,
+                "title": inc.title,
+                "message": inc.message,
+                "affected_users": inc.affected_users,
+                "event_count": inc.event_count,
+                "release_tag": inc.release_tag,
+                "first_seen_at": to_iso_utc(inc.first_seen_at),
+                "last_seen_at": to_iso_utc(inc.last_seen_at),
+                "resolved_at": to_iso_utc(inc.resolved_at),
+                "linked_task_id": inc.linked_task_id,
+                "source_url": inc.source_url,
+            }
+            for inc in rows
+        ],
+        "total": total,
+        "open_count": open_count,
+        "time_range": time_range,
+        "environment": env,
+        "status_filter": status_filter,
+        "severity_filter": severity,
+        "connected_incident_sources": [_serialize_connection(c) for c in inc_conns],
+    }
+
+
+@router.post("/projects/{project_id}/monitoring/incidents/{incident_id}/create-task")
+def create_task_from_incident(
+    project_id: int,
+    incident_id: int,
+    db: Session = Depends(get_db),
+):
+    project = get_project_or_404(db, project_id)
+    inc = (
+        db.query(MonitoringIncident)
+        .filter(
+            MonitoringIncident.id == incident_id,
+            MonitoringIncident.project_id == project.id,
+        )
+        .first()
+    )
+    if inc is None:
+        raise HTTPException(status_code=404, detail="Monitoring incident not found")
+
+    # Duplicate-safe: return existing linked task if still present
+    if inc.linked_task_id:
+        existing_task = db.query(Task).filter(Task.id == inc.linked_task_id).first()
+        if existing_task is not None:
+            return {
+                "already_exists": True,
+                "incident_id": inc.id,
+                "task_id": existing_task.id,
+                "title": existing_task.title,
+            }
+
+    priority_map = {
+        "critical": TaskPriority.CRITICAL.value,
+        "warning": TaskPriority.HIGH.value,
+        "info": TaskPriority.MEDIUM.value,
+    }
+    task_title = f"[{inc.provider_code.upper()}] {inc.title}"[:120]
+    desc_lines = [
+        f"Created from monitoring incident #{inc.id} ({inc.provider_code}, env: {inc.environment}).",
+        f"Severity: {inc.severity} | Status: {inc.status}",
+    ]
+    if inc.affected_users is not None:
+        desc_lines.append(f"Affected users: {inc.affected_users}")
+    if inc.event_count is not None:
+        desc_lines.append(f"Events: {inc.event_count}")
+    if inc.release_tag:
+        desc_lines.append(f"Release: {inc.release_tag}")
+    if inc.message:
+        desc_lines.append(f"Details: {inc.message}")
+    if inc.source_url:
+        desc_lines.append(f"Source: {inc.source_url}")
+
+    task = Task(
+        project_id=project.id,
+        title=task_title,
+        description="\n".join(desc_lines),
+        status=TaskStatus.TODO.value,
+        priority=priority_map.get(inc.severity, TaskPriority.MEDIUM.value),
+        is_client_visible=False,
+    )
+    db.add(task)
+    db.flush()
+    inc.linked_task_id = task.id
+    log_activity(
+        db,
+        project_id=project.id,
+        event_type="monitoring",
+        title=f"Created task from incident: {inc.title[:80]}",
+        description=f"Task #{task.id} linked to {inc.provider_code} incident #{inc.id}",
+        entity_type="task",
+        entity_id=task.id,
+    )
+    db.commit()
+    return {
+        "already_exists": False,
+        "incident_id": inc.id,
+        "task_id": task.id,
+        "title": task.title,
     }
 
 
