@@ -1508,6 +1508,14 @@ describe('BuildFlow Component & API Integration Tests', () => {
       },
     });
     vi.spyOn(apiClient, 'listMonitoringConnections').mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(apiClient, 'listMonitoringDeployments').mockResolvedValue({
+      items: [],
+      total: 0,
+      time_range: '24h',
+      environment: 'all',
+      provider: 'all',
+      connected_deploy_sources: [],
+    });
     vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
       project_id: 1,
       project_name: 'NovaMart E-Commerce',
@@ -1580,6 +1588,157 @@ describe('BuildFlow Component & API Integration Tests', () => {
 
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('bf_otel_once_only_token_value')).toBeInTheDocument();
+  });
+
+  it('MonitoringPage Deployments tab displays real synced deployments and triggers Sync', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'getProjectDetail').mockResolvedValue(sampleProjectDetail);
+    vi.spyOn(apiClient, 'getMonitoringCapabilities').mockResolvedValue({
+      providers: [
+        {
+          provider_code: 'render',
+          name: 'Render',
+          category: 'deployments',
+          phase: 2,
+          requires_base_url: false,
+          auth_method: 'Bearer API Key',
+          required_permissions: ['read_deploys'],
+          rate_limit: '~400 req/min',
+          available_metrics: ['deployments'],
+          unavailable_metrics: ['granular_apm_spans'],
+          docs_url: 'https://api-docs.render.com/',
+          notes: 'Read-only.',
+        },
+      ],
+      otlp_protocols: {
+        otlp_http_json: { supported: true, content_type: 'application/json', notes: '' },
+        otlp_http_protobuf: { supported: false, content_type: 'application/x-protobuf', notes: '' },
+        otlp_grpc: { supported: false, content_type: 'application/grpc', notes: '' },
+      },
+      retention_policy: {
+        max_log_entries_per_project: 500,
+        max_traces_per_project: 200,
+        max_metric_points_per_series: 1000,
+        retention_days_default: 30,
+        clock_skew_tolerance_seconds: 120,
+      },
+      security: {
+        rate_limiter: 'shared_db_sliding_window',
+        grafana_access_mode: 'server_side_proxy_only',
+        dedicated_encryption_key: true,
+        secret_storage_note: 'Encrypted.',
+      },
+    });
+    const renderConn = {
+      id: 7,
+      project_id: 1,
+      provider_id: 10,
+      provider_code: 'render',
+      provider_name: 'Render',
+      category: 'deployments',
+      environment: 'prod' as const,
+      display_name: 'Render API',
+      base_url: null,
+      external_org: null,
+      external_project_id: 'srv-123',
+      service_name: 'api',
+      credentials_configured: true,
+      credentials_updated_at: null,
+      has_active_ingest_token: false,
+      ingest_token_prefix: null,
+      status: 'connected',
+      poll_interval_minutes: 15,
+      last_sync_at: '2026-12-22T10:00:00Z',
+      last_error: null,
+      capabilities: {},
+      enabled: true,
+      created_at: '2026-12-22T10:00:00Z',
+      updated_at: '2026-12-22T10:00:00Z',
+    };
+    vi.spyOn(apiClient, 'listMonitoringConnections').mockResolvedValue({ items: [renderConn], total: 1 });
+    vi.spyOn(apiClient, 'listMonitoringDeployments').mockResolvedValue({
+      items: [
+        {
+          id: 1,
+          connection_id: 7,
+          provider_code: 'render',
+          provider_name: 'Render',
+          environment: 'prod',
+          service_name: 'api',
+          external_deploy_id: 'rnd:dep-1',
+          commit_sha: 'abcdef123456',
+          commit_message: 'fix(cors): outermost middleware',
+          branch: 'main',
+          release_tag: 'v2.0.1',
+          status: 'ready',
+          url: 'https://dashboard.render.com/web/srv-123/deploys/dep-1',
+          raw_source_url: null,
+          duration_seconds: 125,
+          deployed_at: '2026-12-22T10:00:00Z',
+        },
+      ],
+      total: 1,
+      time_range: '24h',
+      environment: 'all',
+      provider: 'all',
+      connected_deploy_sources: [renderConn],
+    });
+    vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
+      project_id: 1,
+      project_name: 'NovaMart E-Commerce',
+      time_range: '24h',
+      environment: 'all',
+      health_status: 'healthy',
+      connected_count: 1,
+      connections: [renderConn],
+      metrics: {},
+      latest_deployment: {
+        id: 1,
+        provider_code: 'render',
+        status: 'ready',
+        commit_sha: 'abcdef123456',
+        branch: 'main',
+        release_tag: 'v2.0.1',
+        deployed_at: '2026-12-22T10:00:00Z',
+        url: null,
+      },
+      open_incidents_count: 0,
+      deployments_count: 1,
+      recent_correlations: [],
+      clock_skew_tolerance_seconds: 120,
+      retention_policy: {
+        max_logs: 500,
+        max_traces: 200,
+        max_metric_points_per_series: 1000,
+        retention_days: 30,
+      },
+    });
+    const syncSpy = vi.spyOn(apiClient, 'syncMonitoringConnection').mockResolvedValue({
+      ok: true,
+      status: 'connected',
+      message: 'Synced 1 Render deployments for service srv-123.',
+      deployments_saved: 1,
+      metrics_saved: 0,
+      unavailable_reasons: ['Granular APM spans unavailable.'],
+      synced_at: '2026-12-22T10:05:00Z',
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/projects/1/monitoring']}>
+        <Routes>
+          <Route path="/projects/:projectId/monitoring" element={<MonitoringPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await user.click(await screen.findByRole('tab', { name: /Deployments \(1\)/i }));
+    expect(screen.getByText('abcdef1')).toBeInTheDocument();
+    expect(screen.getByText('v2.0.1')).toBeInTheDocument();
+    expect(screen.getByText('2m 5s')).toBeInTheDocument();
+    expect(screen.getByText('fix(cors): outermost middleware')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Sync Render/i }));
+    await waitFor(() => expect(syncSpy).toHaveBeenCalledWith(1, 7));
   });
 });
 

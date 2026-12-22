@@ -26,8 +26,11 @@ interface MonitoringIntegrationsTabProps {
   onRefresh: (message: string) => void;
 }
 
+const DEPLOY_CODES = new Set(['github', 'vercel', 'render', 'railway']);
+
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   connected: { label: 'Connected', cls: 'bg-success-container text-on-success-container' },
+  configured: { label: 'Ready to sync', cls: 'bg-secondary-container text-on-secondary-container' },
   pending_phase: {
     label: 'Config validated (adapter pending)',
     cls: 'bg-secondary-container text-on-secondary-container',
@@ -118,6 +121,24 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
       onRefresh(res.ok ? `Checked ${conn.display_name}` : `${conn.display_name} needs attention`);
     } catch (err) {
       setActionMessage(extractErrorMessage(err, 'Connection check failed.'));
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleSync = async (conn: MonitoringConnection) => {
+    setActionBusyId(conn.id);
+    setActionMessage(null);
+    try {
+      const res = await apiClient.syncMonitoringConnection(projectId, conn.id);
+      const extra =
+        res.unavailable_reasons.length > 0
+          ? ` (Limits: ${res.unavailable_reasons.join(' ')})`
+          : '';
+      setActionMessage(`${conn.display_name}: ${res.message}${extra}`);
+      onRefresh(res.ok ? `Synced ${conn.display_name}` : `${conn.display_name} sync failed`);
+    } catch (err) {
+      setActionMessage(extractErrorMessage(err, 'Sync failed.'));
     } finally {
       setActionBusyId(null);
     }
@@ -499,6 +520,17 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
                       <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                       Test
                     </button>
+                    {DEPLOY_CODES.has(conn.provider_code) && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleSync(conn)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-outline-variant text-label-sm hover:bg-surface-container-low disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                        Sync Now
+                      </button>
+                    )}
                     {conn.provider_code === 'opentelemetry' && (
                       <>
                         <button

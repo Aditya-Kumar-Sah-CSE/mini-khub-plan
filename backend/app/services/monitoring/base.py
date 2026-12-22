@@ -65,6 +65,14 @@ class MonitoringAdapter(ABC):
             unavailable_reasons=["Adapter not enabled in Phase 1"],
         )
 
+    def sync_to_db(
+        self,
+        db: Any,
+        conn: ProjectMonitoringConnection,
+        credentials: dict[str, Any],
+    ) -> AdapterSyncResult:
+        return self.sync(conn, credentials)
+
 
 class PhasePendingAdapter(MonitoringAdapter):
     """Honest Phase 1 validation adapter — NEVER returns dummy or fabricated metrics."""

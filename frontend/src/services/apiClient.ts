@@ -38,7 +38,9 @@ import type {
   MonitoringConnection,
   MonitoringConnectionCreatePayload,
   MonitoringConnectionTestResult,
+  MonitoringDeploymentsResponse,
   MonitoringOverviewPayload,
+  MonitoringSyncResult,
 } from '../types/monitoring';
 import type { Task, TaskListResponse, TaskPriority, TaskStatus } from '../types/task';
 
@@ -1175,6 +1177,31 @@ export const apiClient = {
     return requestJson<MonitoringConnectionTestResult>(
       `/projects/${projectId}/monitoring/connections/${connId}/test`,
       { method: 'POST' }
+    );
+  },
+
+  syncMonitoringConnection(
+    projectId: number,
+    connId: number
+  ): Promise<MonitoringSyncResult> {
+    return requestJson<MonitoringSyncResult>(
+      `/projects/${projectId}/monitoring/connections/${connId}/sync`,
+      { method: 'POST' }
+    );
+  },
+
+  listMonitoringDeployments(
+    projectId: number,
+    params?: { range?: string; env?: string; provider?: string; limit?: number }
+  ): Promise<MonitoringDeploymentsResponse> {
+    const qs = new URLSearchParams();
+    if (params?.range) qs.set('range', params.range);
+    if (params?.env) qs.set('env', params.env);
+    if (params?.provider) qs.set('provider', params.provider);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<MonitoringDeploymentsResponse>(
+      `/projects/${projectId}/monitoring/deployments${suffix}`
     );
   },
 

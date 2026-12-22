@@ -62,7 +62,7 @@ export interface MonitoringConnection {
   credentials_updated_at: string | null;
   has_active_ingest_token: boolean;
   ingest_token_prefix: string | null;
-  status: 'connected' | 'not_configured' | 'error' | 'pending_phase' | string;
+  status: 'connected' | 'configured' | 'not_configured' | 'error' | 'pending_phase' | string;
   poll_interval_minutes: number;
   last_sync_at: string | null;
   last_error: string | null;
@@ -103,6 +103,7 @@ export interface MonitoringOverviewPayload {
     url: string | null;
   } | null;
   open_incidents_count: number;
+  deployments_count?: number;
   logs_count?: number;
   traces_count?: number;
   product_analytics?: {
@@ -150,5 +151,46 @@ export interface MonitoringConnectionTestResult {
   status: string;
   message: string;
   checked_at?: string | null;
+}
+
+export interface MonitoringSyncResult {
+  ok: boolean;
+  status: string;
+  message: string;
+  deployments_saved: number;
+  metrics_saved: number;
+  incidents_saved?: number;
+  logs_saved?: number;
+  traces_saved?: number;
+  unavailable_reasons: string[];
+  synced_at?: string | null;
+}
+
+export interface MonitoringDeploymentItem {
+  id: number;
+  connection_id: number;
+  provider_code: string;
+  provider_name: string;
+  environment: string;
+  service_name: string | null;
+  external_deploy_id: string;
+  commit_sha: string | null;
+  commit_message: string | null;
+  branch: string | null;
+  release_tag: string | null;
+  status: 'ready' | 'failed' | 'building' | 'queued' | 'cancelled' | 'unknown' | string;
+  url: string | null;
+  raw_source_url: string | null;
+  duration_seconds: number | null;
+  deployed_at: string | null;
+}
+
+export interface MonitoringDeploymentsResponse {
+  items: MonitoringDeploymentItem[];
+  total: number;
+  time_range: MonitoringTimeRange;
+  environment: string;
+  provider: string;
+  connected_deploy_sources: MonitoringConnection[];
 }
 

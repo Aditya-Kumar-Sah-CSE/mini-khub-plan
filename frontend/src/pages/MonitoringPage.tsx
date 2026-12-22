@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
 import { ErrorBanner, LoadingSkeleton, ToastBanner } from '../components/common/FeedbackStates';
 import { WorkspaceShell } from '../components/layout/WorkspaceShell';
+import { MonitoringDeploymentsTab } from '../components/monitoring/MonitoringDeploymentsTab';
 import { MonitoringIntegrationsTab } from '../components/monitoring/MonitoringIntegrationsTab';
 import { MonitoringOverviewShell } from '../components/monitoring/MonitoringOverviewShell';
 import { EditProjectModal } from '../components/projects/EditProjectModal';
@@ -13,6 +14,7 @@ import type { ProjectDetail } from '../types/buildflow';
 import type {
   MonitoringCapabilitiesPayload,
   MonitoringConnection,
+  MonitoringDeploymentsResponse,
   MonitoringEnvironment,
   MonitoringOverviewPayload,
   MonitoringTimeRange,
@@ -22,15 +24,9 @@ import { extractErrorMessage } from '../utils/format';
 type MonitoringSubTab = 'overview' | 'integrations' | 'deployments' | 'incidents' | 'logs' | 'analytics';
 
 const PENDING_TABS: Record<
-  Exclude<MonitoringSubTab, 'overview' | 'integrations'>,
+  Exclude<MonitoringSubTab, 'overview' | 'integrations' | 'deployments'>,
   { title: string; phase: string; description: string }
 > = {
-  deployments: {
-    title: 'Deployments & Releases',
-    phase: 'Phase 2',
-    description:
-      'Live read-only deployment feeds from GitHub, Vercel, Render, and Railway will activate in Phase 2.',
-  },
   incidents: {
     title: 'Incidents & Uptime',
     phase: 'Phases 3 & 7',
@@ -59,6 +55,8 @@ export const MonitoringPage: React.FC = () => {
   const [capabilities, setCapabilities] = useState<MonitoringCapabilitiesPayload | null>(null);
   const [connections, setConnections] = useState<MonitoringConnection[]>([]);
   const [overview, setOverview] = useState<MonitoringOverviewPayload | null>(null);
+  const [deployments, setDeployments] = useState<MonitoringDeploymentsResponse | null>(null);
+  const [deployProviderFilter, setDeployProviderFilter] = useState<string>('all');
   const [timeRange, setTimeRange] = useState<MonitoringTimeRange>('24h');
   const [environment, setEnvironment] = useState<MonitoringEnvironment | 'all'>('all');
   const [activeTab, setActiveTab] = useState<MonitoringSubTab>('overview');
@@ -69,28 +67,34 @@ export const MonitoringPage: React.FC = () => {
   const [editProjectOpen, setEditProjectOpen] = useState(false);
 
   const loadAll = useCallback(
-    async (range: MonitoringTimeRange = timeRange, env: MonitoringEnvironment | 'all' = environment) => {
+    async (
+      range: MonitoringTimeRange = timeRange,
+      env: MonitoringEnvironment | 'all' = environment,
+      provider: string = deployProviderFilter
+    ) => {
       if (!pid) return;
       setLoading(true);
       setError(null);
       try {
-        const [detail, caps, conns, ov] = await Promise.all([
+        const [detail, caps, conns, ov, deps] = await Promise.all([
           apiClient.getProjectDetail(pid),
           apiClient.getMonitoringCapabilities(),
           apiClient.listMonitoringConnections(pid),
           apiClient.getMonitoringOverview(pid, { range, env }),
+          apiClient.listMonitoringDeployments(pid, { range, env, provider }),
         ]);
         setProjectDetail(detail);
         setCapabilities(caps);
         setConnections(conns.items);
         setOverview(ov);
+        setDeployments(deps);
       } catch (err) {
         setError(extractErrorMessage(err, 'Unable to load monitoring workspace.'));
       } finally {
         setLoading(false);
       }
     },
-    [pid, timeRange, environment]
+    [pid, timeRange, environment, deployProviderFilter]
   );
 
   useEffect(() => {
@@ -101,13 +105,19 @@ export const MonitoringPage: React.FC = () => {
       apiClient.getMonitoringCapabilities(),
       apiClient.listMonitoringConnections(pid),
       apiClient.getMonitoringOverview(pid, { range: timeRange, env: environment }),
+      apiClient.listMonitoringDeployments(pid, {
+        range: timeRange,
+        env: environment,
+        provider: deployProviderFilter,
+      }),
     ])
-      .then(([detail, caps, conns, ov]) => {
+      .then(([detail, caps, conns, ov, deps]) => {
         if (!active) return;
         setProjectDetail(detail);
         setCapabilities(caps);
         setConnections(conns.items);
         setOverview(ov);
+        setDeployments(deps);
         setError(null);
       })
       .catch((err) => {
@@ -120,19 +130,21 @@ export const MonitoringPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [pid, timeRange, environment]);
+  }, [pid, timeRange, environment, deployProviderFilter]);
 
   const tabs: Array<{ id: MonitoringSubTab; label: string }> = [
     { id: 'overview', label: 'Overview' },
     { id: 'integrations', label: `Integrations (${connections.length})` },
-    { id: 'deployments', label: 'Deployments' },
+    { id: 'deployments', label: `Deployments (${deployments?.total ?? 0})` },
     { id: 'incidents', label: 'Incidents' },
     { id: 'logs', label: 'Logs & Traces' },
     { id: 'analytics', label: 'Product Analytics' },
   ];
 
   const pendingMeta =
-    activeTab !== 'overview' && activeTab !== 'integrations' ? PENDING_TABS[activeTab] : null;
+    activeTab !== 'overview' && activeTab !== 'integrations' && activeTab !== 'deployments'
+      ? PENDING_TABS[activeTab]
+      : null;
 
   return (
     <WorkspaceShell>
@@ -218,6 +230,24 @@ export const MonitoringPage: React.FC = () => {
                 setToast(msg);
                 loadAll();
               }}
+            />
+          )}
+
+          {activeTab === 'deployments' && (
+            <MonitoringDeploymentsTab
+              projectId={pid}
+              data={deployments}
+              timeRange={timeRange}
+              environment={environment}
+              providerFilter={deployProviderFilter}
+              onTimeRangeChange={setTimeRange}
+              onEnvironmentChange={setEnvironment}
+              onProviderFilterChange={setDeployProviderFilter}
+              onRefresh={(msg) => {
+                setToast(msg);
+                loadAll();
+              }}
+              onGoToIntegrations={() => setActiveTab('integrations')}
             />
           )}
 

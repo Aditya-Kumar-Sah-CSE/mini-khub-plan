@@ -36,6 +36,10 @@ from app.services.monitoring.capabilities import (
     PROVIDER_CAPABILITIES,
     get_otlp_protocol_matrix,
 )
+from app.services.monitoring.deploy_adapters import (
+    DEPLOY_PROVIDER_CODES,
+    register_phase2_adapters,
+)
 from app.services.monitoring.ssrf import SSRFBlockedError, validate_monitoring_url
 from app.services.monitoring.time_utils import (
     CLOCK_SKEW_TOLERANCE_SECONDS,
@@ -46,6 +50,8 @@ from app.services.monitoring.time_utils import (
     to_iso_utc,
     utcnow_naive,
 )
+
+register_phase2_adapters()
 
 router = APIRouter()
 
@@ -192,7 +198,11 @@ def create_monitoring_connection(
         credentials_updated_at=now if creds_ok else None,
         ingest_token_hash=ingest_hash,
         ingest_token_prefix=ingest_prefix,
-        status="connected" if code == "opentelemetry" else ("not_configured" if not creds_ok else "pending_phase"),
+        status=(
+            "connected"
+            if code == "opentelemetry"
+            else ("not_configured" if not creds_ok else ("configured" if code in DEPLOY_PROVIDER_CODES else "pending_phase"))
+        ),
         poll_interval_minutes=payload.poll_interval_minutes,
         capabilities_json=cap,
         enabled=payload.enabled,
@@ -326,6 +336,128 @@ def test_monitoring_connection(
         "status": result.status,
         "message": result.message,
         "checked_at": to_iso_utc(conn.last_sync_at),
+    }
+
+
+@router.post("/projects/{project_id}/monitoring/connections/{conn_id}/sync")
+def sync_monitoring_connection(
+    project_id: int,
+    conn_id: int,
+    db: Session = Depends(get_db),
+):
+    shared_monitoring_limiter.check(db, f"mon_sync:{project_id}:{conn_id}", max_requests=12)
+    conn = _get_project_connection_or_404(db, project_id, conn_id)
+    creds: dict[str, Any] = {}
+    if conn.encrypted_credentials:
+        try:
+            creds = decrypt_credentials(conn.encrypted_credentials)
+        except ValueError as exc:
+            conn.status = "error"
+            conn.last_error = str(exc)
+            db.commit()
+            return {
+                "ok": False,
+                "status": "error",
+                "message": str(exc),
+                "deployments_saved": 0,
+                "metrics_saved": 0,
+                "unavailable_reasons": [],
+                "synced_at": to_iso_utc(utcnow_naive()),
+            }
+
+    adapter = get_adapter(conn.provider_code)
+    result = adapter.sync_to_db(db, conn, creds)
+    now = utcnow_naive()
+    conn.status = result.status
+    conn.last_sync_at = now
+    conn.last_error = None if result.status in ("connected", "pending_phase") else result.message
+
+    if result.deployments_saved > 0 or result.metrics_saved > 0:
+        log_activity(
+            db,
+            project_id=conn.project_id,
+            event_type="monitoring",
+            title=f"Synced {conn.display_name}",
+            description=result.message,
+            entity_type="monitoring_connection",
+            entity_id=conn.id,
+        )
+    db.commit()
+    return {
+        "ok": result.status == "connected",
+        "status": result.status,
+        "message": result.message,
+        "deployments_saved": result.deployments_saved,
+        "metrics_saved": result.metrics_saved,
+        "incidents_saved": result.incidents_saved,
+        "logs_saved": result.logs_saved,
+        "traces_saved": result.traces_saved,
+        "unavailable_reasons": result.unavailable_reasons,
+        "synced_at": to_iso_utc(now),
+    }
+
+
+@router.get("/projects/{project_id}/monitoring/deployments")
+def list_monitoring_deployments(
+    project_id: int,
+    time_range: str = Query("30d", alias="range"),
+    env: str = Query("all"),
+    provider: str = Query("all"),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    project = get_project_or_404(db, project_id)
+    hours = _RANGE_HOURS.get(time_range, 720)
+    since = utcnow_naive() - timedelta(hours=hours)
+
+    q = db.query(MonitoringDeployment).filter(
+        MonitoringDeployment.project_id == project.id,
+        MonitoringDeployment.deployed_at >= since,
+    )
+    if env != "all":
+        q = q.filter(MonitoringDeployment.environment == env)
+    if provider != "all":
+        q = q.filter(MonitoringDeployment.provider_code == provider)
+
+    total = q.count()
+    rows = q.order_by(desc(MonitoringDeployment.deployed_at), desc(MonitoringDeployment.id)).limit(limit).all()
+
+    deploy_conns = (
+        db.query(ProjectMonitoringConnection)
+        .filter(
+            ProjectMonitoringConnection.project_id == project.id,
+            ProjectMonitoringConnection.provider_code.in_(DEPLOY_PROVIDER_CODES),
+        )
+        .all()
+    )
+
+    return {
+        "items": [
+            {
+                "id": d.id,
+                "connection_id": d.connection_id,
+                "provider_code": d.provider_code,
+                "provider_name": CAPABILITY_BY_CODE.get(d.provider_code, {}).get("name", d.provider_code),
+                "environment": d.environment,
+                "service_name": d.service_name,
+                "external_deploy_id": d.external_deploy_id,
+                "commit_sha": d.commit_sha,
+                "commit_message": d.commit_message,
+                "branch": d.branch,
+                "release_tag": d.release_tag,
+                "status": d.status,
+                "url": d.url,
+                "raw_source_url": d.raw_source_url,
+                "duration_seconds": d.duration_seconds,
+                "deployed_at": to_iso_utc(d.deployed_at),
+            }
+            for d in rows
+        ],
+        "total": total,
+        "time_range": time_range,
+        "environment": env,
+        "provider": provider,
+        "connected_deploy_sources": [_serialize_connection(c) for c in deploy_conns],
     }
 
 
@@ -476,6 +608,7 @@ def get_monitoring_overview(
             else None
         ),
         "open_incidents_count": open_inc_count,
+        "deployments_count": dep_q.count(),
         "logs_count": log_q.count(),
         "traces_count": trace_q.count(),
         "product_analytics": (

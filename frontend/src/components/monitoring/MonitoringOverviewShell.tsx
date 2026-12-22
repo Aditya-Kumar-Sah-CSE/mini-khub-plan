@@ -124,7 +124,7 @@ export const MonitoringOverviewShell: React.FC<MonitoringOverviewShellProps> = (
       label: 'Latest Deployment',
       value: overview.latest_deployment ? overview.latest_deployment.status : 'Unavailable',
       metric: null,
-      hint: 'GitHub / Vercel / Render / Railway (Phase 2)',
+      hint: 'GitHub / Vercel / Render / Railway',
       icon: GitBranch,
     },
   ];
