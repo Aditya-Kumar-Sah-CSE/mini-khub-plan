@@ -8,7 +8,7 @@ _DEFAULT_UPLOAD_DIR = Path(__file__).resolve().parents[2] / "uploads"
 
 class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./buildflow_dev.db"
-    CORS_ORIGINS: str = "*"
+    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     PUBLIC_RATE_LIMIT_PER_MINUTE: int = 60
     RAZORPAY_KEY_ID: Optional[str] = None
     RAZORPAY_KEY_SECRET: Optional[str] = None

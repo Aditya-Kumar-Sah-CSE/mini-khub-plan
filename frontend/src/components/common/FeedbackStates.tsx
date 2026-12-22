@@ -23,9 +23,10 @@ export const LoadingSkeleton: React.FC<{ rows?: number }> = ({ rows = 4 }) => (
 );
 
 export const ErrorBanner: React.FC<{
+  title?: string;
   message: string;
   onRetry?: () => void;
-}> = ({ message, onRetry }) => (
+}> = ({ title = 'Unable to load data', message, onRetry }) => (
   <div
     role="alert"
     className="bg-surface-container-lowest border border-error/40 rounded-lg p-gutter-xl flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
@@ -33,7 +34,7 @@ export const ErrorBanner: React.FC<{
     <div className="flex items-start gap-gutter-md">
       <AlertCircle className="w-5 h-5 text-error shrink-0 mt-0.5" aria-hidden="true" />
       <div>
-        <p className="font-title text-title-sm text-error">Unable to load data</p>
+        <p className="font-title text-title-sm text-error">{title}</p>
         <p className="text-body-sm text-on-surface-variant mt-0.5">{message}</p>
       </div>
     </div>

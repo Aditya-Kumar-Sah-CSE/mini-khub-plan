@@ -13,7 +13,7 @@ import { WorkspaceShell } from '../components/layout/WorkspaceShell';
 import { EditProjectModal } from '../components/projects/EditProjectModal';
 import { ProjectSubNav } from '../components/projects/ProjectSubNav';
 import { ShareClientModal } from '../components/projects/ShareClientModal';
-import { apiClient } from '../services/apiClient';
+import { ApiError, apiClient, type ApiErrorKind } from '../services/apiClient';
 import type { ProjectDetail } from '../types/buildflow';
 import type { InfraCatalogPayload, InfraWorkspaceData } from '../types/infrastructure';
 import { extractErrorMessage } from '../utils/format';
@@ -30,6 +30,7 @@ export const InfrastructurePage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<InfraSubTab>('dashboard');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<ApiErrorKind | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -39,6 +40,7 @@ export const InfrastructurePage: React.FC = () => {
     if (!pid) return;
     setLoading(true);
     setError(null);
+    setErrorKind(null);
     try {
       const [detail, cat, ws] = await Promise.all([
         apiClient.getProjectDetail(pid),
@@ -49,6 +51,7 @@ export const InfrastructurePage: React.FC = () => {
       setCatalog(cat);
       setWorkspace(ws);
     } catch (err) {
+      setErrorKind(err instanceof ApiError ? err.kind : null);
       setError(extractErrorMessage(err, 'Unable to load Infrastructure & Cost module.'));
     } finally {
       setLoading(false);
@@ -69,9 +72,11 @@ export const InfrastructurePage: React.FC = () => {
         setCatalog(cat);
         setWorkspace(ws);
         setError(null);
+        setErrorKind(null);
       })
       .catch((err) => {
         if (!active) return;
+        setErrorKind(err instanceof ApiError ? err.kind : null);
         setError(extractErrorMessage(err, 'Unable to load Infrastructure & Cost module.'));
       })
       .finally(() => {
@@ -144,7 +149,21 @@ export const InfrastructurePage: React.FC = () => {
       {loading ? (
         <LoadingSkeleton rows={5} />
       ) : error || !workspace || !catalog ? (
-        <ErrorBanner message={error || 'Unable to load infrastructure workspace.'} onRetry={loadAll} />
+        <ErrorBanner
+          title={
+            errorKind === 'network'
+              ? 'Backend server unreachable'
+              : errorKind === 'auth'
+                ? 'Authentication required'
+                : errorKind === 'server'
+                  ? 'Backend error loading infrastructure'
+                  : errorKind === 'not_found'
+                    ? 'Project or endpoint not found'
+                    : 'Unable to load data'
+          }
+          message={error || 'Unable to load infrastructure workspace.'}
+          onRetry={loadAll}
+        />
       ) : (
         <>
           <div

@@ -42,6 +42,22 @@ import type {
 } from '../types/monitoring';
 import type { Task, TaskListResponse, TaskPriority, TaskStatus } from '../types/task';
 
+export type ApiErrorKind = 'network' | 'auth' | 'not_found' | 'server' | 'client';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly kind: ApiErrorKind;
+  readonly url: string;
+
+  constructor(message: string, opts: { status: number; kind: ApiErrorKind; url: string }) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = opts.status;
+    this.kind = opts.kind;
+    this.url = opts.url;
+  }
+}
+
 export function normalizeApiBaseUrl(raw?: string): string {
   const trimmed = (raw ?? '').trim().replace(/\/+$/, '');
   if (!trimmed) return 'http://localhost:8000/api/v1';
@@ -149,10 +165,22 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const runFetch = async (): Promise<T> => {
-    const response = await fetch(fullUrl, {
-      ...init,
-      headers,
-    });
+    let response: Response;
+    try {
+      response = await fetch(fullUrl, {
+        ...init,
+        headers,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'this origin';
+      throw new ApiError(
+        `Cannot reach the backend API at ${API_BASE_URL}. Confirm the FastAPI server is running and CORS allows ${origin}.`,
+        { status: 0, kind: 'network', url: fullUrl }
+      );
+    }
 
     if (!response.ok) {
       let message = `Request failed (${response.status})`;
@@ -176,7 +204,15 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
         responseCache.clear();
         onUnauthorizedHandler?.();
       }
-      throw new Error(message);
+      const kind: ApiErrorKind =
+        response.status === 401 || response.status === 403
+          ? 'auth'
+          : response.status === 404
+            ? 'not_found'
+            : response.status >= 500
+              ? 'server'
+              : 'client';
+      throw new ApiError(message, { status: response.status, kind, url: fullUrl });
     }
 
     if (!isGet) {
