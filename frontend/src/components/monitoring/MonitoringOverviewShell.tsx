@@ -25,6 +25,8 @@ interface MonitoringOverviewShellProps {
   onTimeRangeChange: (next: MonitoringTimeRange) => void;
   onEnvironmentChange: (next: MonitoringEnvironment | 'all') => void;
   onGoToIntegrations: () => void;
+  onRunCorrelations?: () => void;
+  correlating?: boolean;
 }
 
 const HEALTH_STYLES: Record<string, { label: string; className: string }> = {
@@ -63,6 +65,8 @@ export const MonitoringOverviewShell: React.FC<MonitoringOverviewShellProps> = (
   onTimeRangeChange,
   onEnvironmentChange,
   onGoToIntegrations,
+  onRunCorrelations,
+  correlating = false,
 }) => {
   const healthBadge = HEALTH_STYLES[overview.health_status] ?? HEALTH_STYLES.no_sources;
   const kpiCards = [
@@ -245,13 +249,25 @@ export const MonitoringOverviewShell: React.FC<MonitoringOverviewShellProps> = (
       {/* Cross-Platform Correlation & Retention Policy */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-gutter-lg">
         <div className="lg:col-span-2 bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md">
-          <div className="flex items-center justify-between">
-            <h2 className="font-headline text-title-md text-on-surface">
-              Cross-Platform Correlation Signals
-            </h2>
-            <span className="text-label-sm text-on-surface-variant">
-              ±{overview.clock_skew_tolerance_seconds}s UTC clock-skew tolerance
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-headline text-title-md text-on-surface">
+                Cross-Platform Correlation Signals
+              </h2>
+              <span className="text-label-sm text-on-surface-variant">
+                ±{overview.clock_skew_tolerance_seconds}s UTC clock-skew tolerance · correlation only (not proof of causation)
+              </span>
+            </div>
+            {onRunCorrelations && (
+              <button
+                type="button"
+                disabled={correlating}
+                onClick={onRunCorrelations}
+                className="px-gutter-md py-1.5 rounded border border-outline-variant bg-surface-container-lowest font-label text-label-sm hover:bg-surface-container-low disabled:opacity-50"
+              >
+                {correlating ? 'Analyzing...' : 'Run Correlation'}
+              </button>
+            )}
           </div>
           {overview.recent_correlations.length === 0 ? (
             <p className="text-body-sm text-on-surface-variant">

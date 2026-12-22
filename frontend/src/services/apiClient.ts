@@ -1299,6 +1299,19 @@ export const apiClient = {
     );
   },
 
+  runMonitoringCorrelations(
+    projectId: number,
+    params?: { range?: string; env?: string }
+  ): Promise<{ count: number; clock_skew_tolerance_seconds: number; items: unknown[] }> {
+    const qs = new URLSearchParams();
+    if (params?.range) qs.set('range', params.range);
+    if (params?.env) qs.set('env', params.env);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson(`/projects/${projectId}/monitoring/correlations/run${suffix}`, {
+      method: 'POST',
+    });
+  },
+
   getMonitoringOverview(
     projectId: number,
     params?: { range?: string; env?: string }

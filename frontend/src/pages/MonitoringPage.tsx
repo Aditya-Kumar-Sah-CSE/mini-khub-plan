@@ -56,6 +56,7 @@ export const MonitoringPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [correlating, setCorrelating] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [editProjectOpen, setEditProjectOpen] = useState(false);
 
@@ -276,6 +277,22 @@ export const MonitoringPage: React.FC = () => {
               onTimeRangeChange={setTimeRange}
               onEnvironmentChange={setEnvironment}
               onGoToIntegrations={() => setActiveTab('integrations')}
+              correlating={correlating}
+              onRunCorrelations={async () => {
+                setCorrelating(true);
+                try {
+                  const res = await apiClient.runMonitoringCorrelations(pid, {
+                    range: timeRange,
+                    env: environment,
+                  });
+                  setToast(`Correlation analysis complete: ${res.count} signal(s) found.`);
+                  loadAll();
+                } catch (err) {
+                  setToast(extractErrorMessage(err, 'Correlation run failed.'));
+                } finally {
+                  setCorrelating(false);
+                }
+              }}
             />
           )}
 

@@ -42,6 +42,7 @@ from app.services.monitoring.capabilities import (
     PROVIDER_CAPABILITIES,
     get_otlp_protocol_matrix,
 )
+from app.services.monitoring.correlation_engine import compute_project_correlations
 from app.services.monitoring.deploy_adapters import (
     DEPLOY_PROVIDER_CODES,
     register_phase2_adapters,
@@ -953,6 +954,79 @@ def get_monitoring_analytics(
         "latest": _ser(rows[0]) if rows else None,
         "history": [_ser(r) for r in rows],
         "connected_analytics_sources": [_serialize_connection(c) for c in sources],
+    }
+
+
+@router.post("/projects/{project_id}/monitoring/correlations/run")
+def run_project_correlations(
+    project_id: int,
+    time_range: str = Query("7d", alias="range"),
+    env: str = Query("all"),
+    db: Session = Depends(get_db),
+):
+    shared_monitoring_limiter.check(db, f"mon_corr:{project_id}", max_requests=20)
+    project = get_project_or_404(db, project_id)
+    hours = _RANGE_HOURS.get(time_range, 168)
+    rows = compute_project_correlations(db, project.id, env=env, range_hours=hours)
+    db.commit()
+    return {
+        "count": len(rows),
+        "clock_skew_tolerance_seconds": CLOCK_SKEW_TOLERANCE_SECONDS,
+        "items": [
+            {
+                "id": co.id,
+                "environment": co.environment,
+                "correlation_type": co.correlation_type,
+                "confidence": co.confidence,
+                "title": co.title,
+                "evidence_summary": co.evidence_summary,
+                "evidence": co.evidence_json or {},
+                "clock_skew_tolerance_seconds": co.clock_skew_tolerance_seconds,
+                "sampling_note": co.sampling_note,
+                "window_start": to_iso_utc(co.window_start),
+                "window_end": to_iso_utc(co.window_end),
+            }
+            for co in rows
+        ],
+    }
+
+
+@router.get("/projects/{project_id}/monitoring/correlations")
+def list_project_correlations(
+    project_id: int,
+    time_range: str = Query("7d", alias="range"),
+    env: str = Query("all"),
+    db: Session = Depends(get_db),
+):
+    project = get_project_or_404(db, project_id)
+    hours = _RANGE_HOURS.get(time_range, 168)
+    since = utcnow_naive() - timedelta(hours=hours)
+    q = db.query(MonitoringCorrelation).filter(
+        MonitoringCorrelation.project_id == project.id,
+        MonitoringCorrelation.window_end >= since,
+    )
+    if env != "all":
+        q = q.filter(MonitoringCorrelation.environment == env)
+    rows = q.order_by(desc(MonitoringCorrelation.window_end), desc(MonitoringCorrelation.id)).limit(50).all()
+    return {
+        "items": [
+            {
+                "id": co.id,
+                "environment": co.environment,
+                "correlation_type": co.correlation_type,
+                "confidence": co.confidence,
+                "title": co.title,
+                "evidence_summary": co.evidence_summary,
+                "evidence": co.evidence_json or {},
+                "clock_skew_tolerance_seconds": co.clock_skew_tolerance_seconds,
+                "sampling_note": co.sampling_note,
+                "window_start": to_iso_utc(co.window_start),
+                "window_end": to_iso_utc(co.window_end),
+            }
+            for co in rows
+        ],
+        "total": len(rows),
+        "clock_skew_tolerance_seconds": CLOCK_SKEW_TOLERANCE_SECONDS,
     }
 
 
