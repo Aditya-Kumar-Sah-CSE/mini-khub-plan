@@ -37,6 +37,7 @@ const DEPLOY_CODES = new Set([
   'prometheus',
   'loki',
   'tempo',
+  'posthog',
 ]);
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {

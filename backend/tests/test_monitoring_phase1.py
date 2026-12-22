@@ -278,15 +278,15 @@ def test_connection_crud_secrets_otel_tokens_isolation_and_auth(client, db_sessi
     assert bad_conn.status_code == 400
     assert "SSRF" in bad_conn.json()["detail"]
 
-    # Create PostHog (Phase 6 pending adapter) connection with secret token -> must NOT leak plaintext or ciphertext
-    secret_val = "phx_super_secret_token_xyz"
+    # Create AWS CloudWatch (Phase 7 pending adapter) connection with secret token -> must NOT leak plaintext or ciphertext
+    secret_val = "aws_super_secret_token_xyz"
     create_s = client.post(
         f"/api/v1/projects/{p1}/monitoring/connections",
         json={
-            "provider_code": "posthog",
+            "provider_code": "aws_ec2",
             "environment": "prod",
-            "display_name": "PostHog Prod",
-            "external_project_id": "12345",
+            "display_name": "AWS Prod",
+            "external_project_id": "i-12345",
             "credentials": {"api_token": secret_val},
         },
     )
@@ -302,7 +302,7 @@ def test_connection_crud_secrets_otel_tokens_isolation_and_auth(client, db_sessi
     assert stored_s.encrypted_credentials is not None
     assert secret_val not in stored_s.encrypted_credentials
 
-    # Test PostHog connection -> honest pending_phase status
+    # Test AWS connection -> honest pending_phase status
     t_s = client.post(f"/api/v1/projects/{p1}/monitoring/connections/{s_body['id']}/test")
     assert t_s.status_code == 200
     assert t_s.json()["ok"] is True

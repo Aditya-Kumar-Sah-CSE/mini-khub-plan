@@ -36,6 +36,7 @@ import type {
 import type {
   CreateIncidentTaskResponse,
   GrafanaDashboardsResponse,
+  MonitoringAnalyticsResponse,
   MonitoringCapabilitiesPayload,
   MonitoringConnection,
   MonitoringConnectionCreatePayload,
@@ -1285,6 +1286,16 @@ export const apiClient = {
   ): Promise<PrometheusQueryResponse> {
     return requestJson<PrometheusQueryResponse>(
       `/projects/${projectId}/monitoring/prometheus/query?conn_id=${connId}&query=${encodeURIComponent(query)}`
+    );
+  },
+
+  getMonitoringAnalytics(
+    projectId: number,
+    env?: string
+  ): Promise<MonitoringAnalyticsResponse> {
+    const suffix = env ? `?env=${encodeURIComponent(env)}` : '';
+    return requestJson<MonitoringAnalyticsResponse>(
+      `/projects/${projectId}/monitoring/analytics${suffix}`
     );
   },
 

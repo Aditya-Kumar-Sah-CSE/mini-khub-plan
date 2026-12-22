@@ -58,6 +58,7 @@ from app.services.monitoring.otel_ingest import (
     ingest_otlp_metrics,
     ingest_otlp_traces,
 )
+from app.services.monitoring.posthog_adapter import register_phase6_adapters
 from app.services.monitoring.sentry_adapter import register_phase3_adapters
 from app.services.monitoring.ssrf import (
     SSRFBlockedError,
@@ -77,9 +78,11 @@ from app.services.monitoring.time_utils import (
 register_phase2_adapters()
 register_phase3_adapters()
 register_phase5_adapters()
+register_phase6_adapters()
 
 INCIDENT_PROVIDER_CODES = frozenset({"sentry", "uptime_kuma", "grafana_cloud"})
-PHASE_READY_CODES = DEPLOY_PROVIDER_CODES | frozenset({"sentry"}) | LGTM_PROVIDER_CODES
+ANALYTICS_PROVIDER_CODES = frozenset({"posthog"})
+PHASE_READY_CODES = DEPLOY_PROVIDER_CODES | frozenset({"sentry", "posthog"}) | LGTM_PROVIDER_CODES
 
 router = APIRouter()
 ingest_router = APIRouter()
@@ -901,6 +904,50 @@ def proxy_prometheus_query(
     except (SSRFBlockedError, UpstreamAPIError) as exc:
         code = 400 if getattr(exc, "status_code", None) == 400 else 502
         raise HTTPException(status_code=code, detail=str(exc))
+
+
+@router.get("/projects/{project_id}/monitoring/analytics")
+def get_monitoring_analytics(
+    project_id: int,
+    env: str = Query("all"),
+    db: Session = Depends(get_db),
+):
+    project = get_project_or_404(db, project_id)
+    q = db.query(MonitoringProductAnalytics).filter(
+        MonitoringProductAnalytics.project_id == project.id
+    )
+    if env != "all":
+        q = q.filter(MonitoringProductAnalytics.environment == env)
+    rows = q.order_by(desc(MonitoringProductAnalytics.fetched_at), desc(MonitoringProductAnalytics.id)).limit(12).all()
+
+    sources = (
+        db.query(ProjectMonitoringConnection)
+        .filter(
+            ProjectMonitoringConnection.project_id == project.id,
+            ProjectMonitoringConnection.provider_code.in_(ANALYTICS_PROVIDER_CODES),
+        )
+        .all()
+    )
+
+    def _ser(r: MonitoringProductAnalytics) -> dict[str, Any]:
+        return {
+            "id": r.id,
+            "environment": r.environment,
+            "window_label": r.window_label,
+            "visitors": r.visitors,
+            "active_users": r.active_users,
+            "sessions": r.sessions,
+            "total_events": r.total_events,
+            "top_events": r.top_events_json or [],
+            "retention": r.retention_json or {},
+            "fetched_at": to_iso_utc(r.fetched_at),
+        }
+
+    return {
+        "latest": _ser(rows[0]) if rows else None,
+        "history": [_ser(r) for r in rows],
+        "connected_analytics_sources": [_serialize_connection(c) for c in sources],
+    }
 
 
 @router.get("/projects/{project_id}/monitoring/overview")

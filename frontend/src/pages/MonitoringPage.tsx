@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
 import { ErrorBanner, LoadingSkeleton, ToastBanner } from '../components/common/FeedbackStates';
 import { WorkspaceShell } from '../components/layout/WorkspaceShell';
+import { MonitoringAnalyticsTab } from '../components/monitoring/MonitoringAnalyticsTab';
 import { MonitoringDeploymentsTab } from '../components/monitoring/MonitoringDeploymentsTab';
 import { MonitoringIncidentsTab } from '../components/monitoring/MonitoringIncidentsTab';
 import { MonitoringIntegrationsTab } from '../components/monitoring/MonitoringIntegrationsTab';
@@ -14,6 +15,7 @@ import { ShareClientModal } from '../components/projects/ShareClientModal';
 import { apiClient } from '../services/apiClient';
 import type { ProjectDetail } from '../types/buildflow';
 import type {
+  MonitoringAnalyticsResponse,
   MonitoringCapabilitiesPayload,
   MonitoringConnection,
   MonitoringDeploymentsResponse,
@@ -28,18 +30,6 @@ import { extractErrorMessage } from '../utils/format';
 
 type MonitoringSubTab = 'overview' | 'integrations' | 'deployments' | 'incidents' | 'logs' | 'analytics';
 
-const PENDING_TABS: Record<
-  Exclude<MonitoringSubTab, 'overview' | 'integrations' | 'deployments' | 'incidents' | 'logs'>,
-  { title: string; phase: string; description: string }
-> = {
-  analytics: {
-    title: 'Product Analytics',
-    phase: 'Phase 6',
-    description:
-      'Real visitors, active users, sessions, events, and retention via read-only PostHog HogQL queries arrive in Phase 6.',
-  },
-};
-
 export const MonitoringPage: React.FC = () => {
   const { projectId } = useParams<{ projectId: string }>();
   const pid = Number(projectId);
@@ -52,6 +42,7 @@ export const MonitoringPage: React.FC = () => {
   const [incidents, setIncidents] = useState<MonitoringIncidentsResponse | null>(null);
   const [logsData, setLogsData] = useState<MonitoringLogsResponse | null>(null);
   const [tracesData, setTracesData] = useState<MonitoringTracesResponse | null>(null);
+  const [analyticsData, setAnalyticsData] = useState<MonitoringAnalyticsResponse | null>(null);
   const [deployProviderFilter, setDeployProviderFilter] = useState<string>('all');
   const [incidentStatusFilter, setIncidentStatusFilter] = useState<string>('all');
   const [incidentSeverityFilter, setIncidentSeverityFilter] = useState<string>('all');
@@ -80,7 +71,7 @@ export const MonitoringPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const [detail, caps, conns, ov, deps, incs, lg, tr] = await Promise.all([
+        const [detail, caps, conns, ov, deps, incs, lg, tr, an] = await Promise.all([
           apiClient.getProjectDetail(pid),
           apiClient.getMonitoringCapabilities(),
           apiClient.listMonitoringConnections(pid),
@@ -104,6 +95,7 @@ export const MonitoringPage: React.FC = () => {
             env,
             errors_only: errorsOnlyTraces,
           }),
+          apiClient.getMonitoringAnalytics(pid, env),
         ]);
         setProjectDetail(detail);
         setCapabilities(caps);
@@ -113,6 +105,7 @@ export const MonitoringPage: React.FC = () => {
         setIncidents(incs);
         setLogsData(lg);
         setTracesData(tr);
+        setAnalyticsData(an);
       } catch (err) {
         setError(extractErrorMessage(err, 'Unable to load monitoring workspace.'));
       } finally {
@@ -164,8 +157,9 @@ export const MonitoringPage: React.FC = () => {
         env: environment,
         errors_only: errorsOnlyTraces,
       }),
+      apiClient.getMonitoringAnalytics(pid, environment),
     ])
-      .then(([detail, caps, conns, ov, deps, incs, lg, tr]) => {
+      .then(([detail, caps, conns, ov, deps, incs, lg, tr, an]) => {
         if (!active) return;
         setProjectDetail(detail);
         setCapabilities(caps);
@@ -175,6 +169,7 @@ export const MonitoringPage: React.FC = () => {
         setIncidents(incs);
         setLogsData(lg);
         setTracesData(tr);
+        setAnalyticsData(an);
         setError(null);
       })
       .catch((err) => {
@@ -208,8 +203,6 @@ export const MonitoringPage: React.FC = () => {
     { id: 'logs', label: `Logs & Traces (${(tracesData?.total ?? 0) + (logsData?.total ?? 0)})` },
     { id: 'analytics', label: 'Product Analytics' },
   ];
-
-  const pendingMeta = activeTab === 'analytics' ? PENDING_TABS.analytics : null;
 
   return (
     <WorkspaceShell>
@@ -356,25 +349,16 @@ export const MonitoringPage: React.FC = () => {
             />
           )}
 
-          {pendingMeta && (
-            <div className="bg-surface-container-lowest border border-dashed border-outline-variant rounded-lg p-gutter-xl flex flex-col gap-2">
-              <div className="flex items-center gap-2">
-                <h2 className="font-headline text-title-md text-on-surface">{pendingMeta.title}</h2>
-                <span className="px-2 py-0.5 rounded bg-surface-container-high text-label-sm">
-                  {pendingMeta.phase}
-                </span>
-              </div>
-              <p className="text-body-sm text-on-surface-variant">{pendingMeta.description}</p>
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('integrations')}
-                  className="text-label-sm text-secondary hover:underline"
-                >
-                  Pre-configure provider credentials in Integrations →
-                </button>
-              </div>
-            </div>
+          {activeTab === 'analytics' && (
+            <MonitoringAnalyticsTab
+              projectId={pid}
+              data={analyticsData}
+              onRefresh={(msg) => {
+                setToast(msg);
+                loadAll();
+              }}
+              onGoToIntegrations={() => setActiveTab('integrations')}
+            />
           )}
         </>
       )}

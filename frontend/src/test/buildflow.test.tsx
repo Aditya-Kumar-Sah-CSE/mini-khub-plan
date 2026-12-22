@@ -1538,6 +1538,11 @@ describe('BuildFlow Component & API Integration Tests', () => {
       time_range: '24h',
       environment: 'all',
     });
+    vi.spyOn(apiClient, 'getMonitoringAnalytics').mockResolvedValue({
+      latest: null,
+      history: [],
+      connected_analytics_sources: [],
+    });
     vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
       project_id: 1,
       project_name: 'NovaMart E-Commerce',
@@ -1727,6 +1732,11 @@ describe('BuildFlow Component & API Integration Tests', () => {
       time_range: '24h',
       environment: 'all',
     });
+    vi.spyOn(apiClient, 'getMonitoringAnalytics').mockResolvedValue({
+      latest: null,
+      history: [],
+      connected_analytics_sources: [],
+    });
     vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
       project_id: 1,
       project_name: 'NovaMart E-Commerce',
@@ -1904,6 +1914,11 @@ describe('BuildFlow Component & API Integration Tests', () => {
       time_range: '24h',
       environment: 'all',
     });
+    vi.spyOn(apiClient, 'getMonitoringAnalytics').mockResolvedValue({
+      latest: null,
+      history: [],
+      connected_analytics_sources: [],
+    });
     vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
       project_id: 1,
       project_name: 'NovaMart E-Commerce',
@@ -2053,6 +2068,11 @@ describe('BuildFlow Component & API Integration Tests', () => {
       total: 1,
       time_range: '24h',
       environment: 'all',
+    });
+    vi.spyOn(apiClient, 'getMonitoringAnalytics').mockResolvedValue({
+      latest: null,
+      history: [],
+      connected_analytics_sources: [],
     });
     vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
       project_id: 1,

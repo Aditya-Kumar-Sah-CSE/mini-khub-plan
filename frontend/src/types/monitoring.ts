@@ -311,3 +311,22 @@ export interface PrometheusQueryResponse {
   truncated: boolean;
 }
 
+export interface MonitoringAnalyticsSnapshot {
+  id: number;
+  environment: string;
+  window_label: string;
+  visitors: number | null;
+  active_users: number | null;
+  sessions: number | null;
+  total_events: number | null;
+  top_events: Array<{ event: string; count: number }>;
+  retention: Record<string, unknown>;
+  fetched_at: string | null;
+}
+
+export interface MonitoringAnalyticsResponse {
+  latest: MonitoringAnalyticsSnapshot | null;
+  history: MonitoringAnalyticsSnapshot[];
+  connected_analytics_sources: MonitoringConnection[];
+}
+
