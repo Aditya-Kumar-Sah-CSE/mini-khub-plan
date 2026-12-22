@@ -74,15 +74,21 @@ from app.services.monitoring.time_utils import (
     to_iso_utc,
     utcnow_naive,
 )
+from app.services.monitoring.uptime_and_cloud_adapters import register_phase7_adapters
 
 register_phase2_adapters()
 register_phase3_adapters()
 register_phase5_adapters()
 register_phase6_adapters()
+register_phase7_adapters()
 
 INCIDENT_PROVIDER_CODES = frozenset({"sentry", "uptime_kuma", "grafana_cloud"})
 ANALYTICS_PROVIDER_CODES = frozenset({"posthog"})
-PHASE_READY_CODES = DEPLOY_PROVIDER_CODES | frozenset({"sentry", "posthog"}) | LGTM_PROVIDER_CODES
+PHASE_READY_CODES = (
+    DEPLOY_PROVIDER_CODES
+    | frozenset({"sentry", "posthog", "uptime_kuma"})
+    | LGTM_PROVIDER_CODES
+)
 
 router = APIRouter()
 ingest_router = APIRouter()

@@ -38,6 +38,7 @@ const DEPLOY_CODES = new Set([
   'loki',
   'tempo',
   'posthog',
+  'uptime_kuma',
 ]);
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
