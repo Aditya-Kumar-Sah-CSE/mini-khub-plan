@@ -35,6 +35,7 @@ import type {
 } from '../types/infrastructure';
 import type {
   CreateIncidentTaskResponse,
+  GrafanaDashboardsResponse,
   MonitoringCapabilitiesPayload,
   MonitoringConnection,
   MonitoringConnectionCreatePayload,
@@ -45,6 +46,7 @@ import type {
   MonitoringOverviewPayload,
   MonitoringSyncResult,
   MonitoringTracesResponse,
+  PrometheusQueryResponse,
 } from '../types/monitoring';
 import type { Task, TaskListResponse, TaskPriority, TaskStatus } from '../types/task';
 
@@ -1264,6 +1266,25 @@ export const apiClient = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return requestJson<MonitoringTracesResponse>(
       `/projects/${projectId}/monitoring/traces${suffix}`
+    );
+  },
+
+  listGrafanaDashboards(
+    projectId: number,
+    connId: number
+  ): Promise<GrafanaDashboardsResponse> {
+    return requestJson<GrafanaDashboardsResponse>(
+      `/projects/${projectId}/monitoring/grafana/dashboards?conn_id=${connId}`
+    );
+  },
+
+  queryPrometheusInstant(
+    projectId: number,
+    connId: number,
+    query: string
+  ): Promise<PrometheusQueryResponse> {
+    return requestJson<PrometheusQueryResponse>(
+      `/projects/${projectId}/monitoring/prometheus/query?conn_id=${connId}&query=${encodeURIComponent(query)}`
     );
   },
 

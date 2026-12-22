@@ -46,6 +46,12 @@ from app.services.monitoring.deploy_adapters import (
     DEPLOY_PROVIDER_CODES,
     register_phase2_adapters,
 )
+from app.services.monitoring.lgtm_adapters import (
+    LGTM_PROVIDER_CODES,
+    GrafanaAdapter,
+    PrometheusAdapter,
+    register_phase5_adapters,
+)
 from app.services.monitoring.otel_ingest import (
     MAX_OTLP_PAYLOAD_BYTES,
     ingest_otlp_logs,
@@ -53,7 +59,11 @@ from app.services.monitoring.otel_ingest import (
     ingest_otlp_traces,
 )
 from app.services.monitoring.sentry_adapter import register_phase3_adapters
-from app.services.monitoring.ssrf import SSRFBlockedError, validate_monitoring_url
+from app.services.monitoring.ssrf import (
+    SSRFBlockedError,
+    UpstreamAPIError,
+    validate_monitoring_url,
+)
 from app.services.monitoring.time_utils import (
     CLOCK_SKEW_TOLERANCE_SECONDS,
     MAX_LOG_ENTRIES_PER_PROJECT,
@@ -66,9 +76,10 @@ from app.services.monitoring.time_utils import (
 
 register_phase2_adapters()
 register_phase3_adapters()
+register_phase5_adapters()
 
 INCIDENT_PROVIDER_CODES = frozenset({"sentry", "uptime_kuma", "grafana_cloud"})
-PHASE_READY_CODES = DEPLOY_PROVIDER_CODES | frozenset({"sentry"})
+PHASE_READY_CODES = DEPLOY_PROVIDER_CODES | frozenset({"sentry"}) | LGTM_PROVIDER_CODES
 
 router = APIRouter()
 ingest_router = APIRouter()
@@ -390,7 +401,13 @@ def sync_monitoring_connection(
     conn.last_sync_at = now
     conn.last_error = None if result.status in ("connected", "pending_phase") else result.message
 
-    if result.deployments_saved > 0 or result.metrics_saved > 0 or result.incidents_saved > 0:
+    if (
+        result.deployments_saved > 0
+        or result.metrics_saved > 0
+        or result.incidents_saved > 0
+        or result.logs_saved > 0
+        or result.traces_saved > 0
+    ):
         log_activity(
             db,
             project_id=conn.project_id,
@@ -816,6 +833,74 @@ async def otlp_http_json_ingest(
     conn.last_error = None
     db.commit()
     return {"ok": True, "signal": sig, "project_id": conn.project_id, **stats}
+
+
+# --- Phase 5 Server-Side Proxies (Grafana & Prometheus; zero tokens exposed to browsers) ---
+
+
+@router.get("/projects/{project_id}/monitoring/grafana/dashboards")
+def proxy_grafana_dashboards(
+    project_id: int,
+    conn_id: int = Query(...),
+    db: Session = Depends(get_db),
+):
+    shared_monitoring_limiter.check(db, f"grafana_proxy:{project_id}:{conn_id}", max_requests=30)
+    conn = _get_project_connection_or_404(db, project_id, conn_id)
+    if conn.provider_code != "grafana_cloud":
+        raise HTTPException(status_code=400, detail="Connection is not a Grafana provider.")
+    creds = decrypt_credentials(conn.encrypted_credentials) if conn.encrypted_credentials else {}
+    adapter = get_adapter("grafana_cloud")
+    if not isinstance(adapter, GrafanaAdapter):
+        raise HTTPException(status_code=500, detail="Grafana adapter not registered.")
+    try:
+        dashboards = adapter.list_dashboards_proxy(conn, creds)
+    except (SSRFBlockedError, UpstreamAPIError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {"items": dashboards, "total": len(dashboards), "proxy_mode": "server_side_proxy_only"}
+
+
+@router.get("/projects/{project_id}/monitoring/grafana/dashboards/{uid}")
+def proxy_grafana_dashboard_detail(
+    project_id: int,
+    uid: str,
+    conn_id: int = Query(...),
+    db: Session = Depends(get_db),
+):
+    shared_monitoring_limiter.check(db, f"grafana_proxy:{project_id}:{conn_id}", max_requests=30)
+    conn = _get_project_connection_or_404(db, project_id, conn_id)
+    if conn.provider_code != "grafana_cloud":
+        raise HTTPException(status_code=400, detail="Connection is not a Grafana provider.")
+    creds = decrypt_credentials(conn.encrypted_credentials) if conn.encrypted_credentials else {}
+    adapter = get_adapter("grafana_cloud")
+    if not isinstance(adapter, GrafanaAdapter):
+        raise HTTPException(status_code=500, detail="Grafana adapter not registered.")
+    try:
+        return adapter.get_dashboard_proxy(conn, creds, uid)
+    except (SSRFBlockedError, UpstreamAPIError) as exc:
+        code = 400 if getattr(exc, "status_code", None) == 400 else 502
+        raise HTTPException(status_code=code, detail=str(exc))
+
+
+@router.get("/projects/{project_id}/monitoring/prometheus/query")
+def proxy_prometheus_query(
+    project_id: int,
+    conn_id: int = Query(...),
+    query: str = Query(..., min_length=1, max_length=300),
+    db: Session = Depends(get_db),
+):
+    shared_monitoring_limiter.check(db, f"prom_proxy:{project_id}:{conn_id}", max_requests=30)
+    conn = _get_project_connection_or_404(db, project_id, conn_id)
+    if conn.provider_code != "prometheus":
+        raise HTTPException(status_code=400, detail="Connection is not a Prometheus provider.")
+    creds = decrypt_credentials(conn.encrypted_credentials) if conn.encrypted_credentials else {}
+    adapter = get_adapter("prometheus")
+    if not isinstance(adapter, PrometheusAdapter):
+        raise HTTPException(status_code=500, detail="Prometheus adapter not registered.")
+    try:
+        return adapter.instant_query(conn, creds, query)
+    except (SSRFBlockedError, UpstreamAPIError) as exc:
+        code = 400 if getattr(exc, "status_code", None) == 400 else 502
+        raise HTTPException(status_code=code, detail=str(exc))
 
 
 @router.get("/projects/{project_id}/monitoring/overview")

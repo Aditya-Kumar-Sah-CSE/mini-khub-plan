@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
 import type {
+  GrafanaDashboardSummary,
   MonitoringCapabilitiesPayload,
   MonitoringConnection,
   MonitoringEnvironment,
@@ -26,7 +27,17 @@ interface MonitoringIntegrationsTabProps {
   onRefresh: (message: string) => void;
 }
 
-const DEPLOY_CODES = new Set(['github', 'vercel', 'render', 'railway', 'sentry']);
+const DEPLOY_CODES = new Set([
+  'github',
+  'vercel',
+  'render',
+  'railway',
+  'sentry',
+  'grafana_cloud',
+  'prometheus',
+  'loki',
+  'tempo',
+]);
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   connected: { label: 'Connected', cls: 'bg-success-container text-on-success-container' },
@@ -62,6 +73,10 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
   const [oneTimeToken, setOneTimeToken] = useState<{ label: string; token: string } | null>(null);
   const [actionBusyId, setActionBusyId] = useState<number | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [grafanaList, setGrafanaList] = useState<{
+    connName: string;
+    items: GrafanaDashboardSummary[];
+  } | null>(null);
 
   const selectedCap: MonitoringProviderCapability | undefined = capabilities.providers.find(
     (p) => p.provider_code === providerCode
@@ -139,6 +154,19 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
       onRefresh(res.ok ? `Synced ${conn.display_name}` : `${conn.display_name} sync failed`);
     } catch (err) {
       setActionMessage(extractErrorMessage(err, 'Sync failed.'));
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleBrowseGrafana = async (conn: MonitoringConnection) => {
+    setActionBusyId(conn.id);
+    setActionMessage(null);
+    try {
+      const res = await apiClient.listGrafanaDashboards(projectId, conn.id);
+      setGrafanaList({ connName: conn.display_name, items: res.items });
+    } catch (err) {
+      setActionMessage(extractErrorMessage(err, 'Unable to load Grafana dashboards via proxy.'));
     } finally {
       setActionBusyId(null);
     }
@@ -313,6 +341,40 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
         {actionMessage && (
           <div className="px-gutter-md py-gutter-sm rounded bg-surface-container-low border border-outline-variant text-body-sm text-on-surface">
             {actionMessage}
+          </div>
+        )}
+
+        {grafanaList && (
+          <div className="rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-label-md text-on-surface">
+                Grafana Dashboards — {grafanaList.connName} (server-side proxy only)
+              </span>
+              <button
+                type="button"
+                onClick={() => setGrafanaList(null)}
+                className="text-label-sm underline"
+              >
+                Close
+              </button>
+            </div>
+            {grafanaList.items.length === 0 ? (
+              <p className="text-body-sm text-on-surface-variant">No dashboards visible to this service account.</p>
+            ) : (
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-body-sm">
+                {grafanaList.items.map((d) => (
+                  <li
+                    key={d.uid}
+                    className="rounded border border-outline-variant bg-surface-container-lowest px-3 py-2 flex flex-col"
+                  >
+                    <span className="font-label text-label-sm text-on-surface">{d.title}</span>
+                    <span className="text-label-sm text-on-surface-variant">
+                      {d.folder_title} · uid: <span className="font-mono">{d.uid}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
@@ -529,6 +591,16 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
                         Sync Now
+                      </button>
+                    )}
+                    {conn.provider_code === 'grafana_cloud' && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleBrowseGrafana(conn)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-outline-variant text-label-sm text-secondary hover:bg-surface-container-low disabled:opacity-50"
+                      >
+                        Browse Dashboards
                       </button>
                     )}
                     {conn.provider_code === 'opentelemetry' && (

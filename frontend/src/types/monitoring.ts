@@ -291,3 +291,23 @@ export interface MonitoringTracesResponse {
   environment: string;
 }
 
+export interface GrafanaDashboardSummary {
+  uid: string;
+  title: string;
+  folder_title: string;
+  tags: string[];
+  proxy_only: boolean;
+}
+
+export interface GrafanaDashboardsResponse {
+  items: GrafanaDashboardSummary[];
+  total: number;
+  proxy_mode: string;
+}
+
+export interface PrometheusQueryResponse {
+  result_type: string;
+  results: Array<Record<string, unknown>>;
+  truncated: boolean;
+}
+
