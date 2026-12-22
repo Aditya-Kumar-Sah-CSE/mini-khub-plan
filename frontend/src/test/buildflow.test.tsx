@@ -1446,12 +1446,51 @@ describe('BuildFlow Component & API Integration Tests', () => {
     const user = userEvent.setup();
     vi.spyOn(apiClient, 'getProjectDetail').mockResolvedValue(sampleProjectDetail);
     vi.spyOn(apiClient, 'getMonitoringCapabilities').mockResolvedValue({
+      groups: [
+        { id: 'source_deploy', label: 'Source Control & Deployment', description: '', order: 1 },
+        { id: 'observability', label: 'Observability', description: '', order: 3 },
+      ],
       providers: [
+        {
+          provider_code: 'github',
+          name: 'GitHub',
+          category: 'deployments',
+          group_id: 'source_deploy',
+          group_label: 'Source Control & Deployment',
+          short_description: 'Repository deployments, commits, and workflow runs.',
+          requires_base_url: false,
+          auth_method: 'Fine-grained PAT',
+          required_permissions: ['deployments:read', 'contents:read'],
+          rate_limit: '5,000 req/hr',
+          available_metrics: ['deployments', 'commits'],
+          unavailable_metrics: ['cpu_ram'],
+          docs_url: 'https://docs.github.com/en/rest',
+          notes: 'Read-only.',
+          wizard: {
+            group_id: 'source_deploy',
+            short_description: 'Repository deployments, commits, and workflow runs.',
+            token_create_url: 'https://github.com/settings/personal-access-tokens/new',
+            token_button_label: 'Generate GitHub Token',
+            setup_guide_url: 'https://docs.github.com/en/rest',
+            setup_steps: ['Click Generate GitHub Token.'],
+            security_warning: 'Use read-only scope.',
+            supports_discovery: true,
+            supports_live_verification: true,
+            requires_credentials: true,
+            fields: [
+              { key: 'display_name', label: 'Connection Name', target: 'display_name', type: 'text', required: true, placeholder: 'Main Repo', help_text: '' },
+              { key: 'api_token', label: 'Fine-Grained Personal Access Token', target: 'credentials.api_token', type: 'password', required: true, placeholder: 'github_pat_...', help_text: '' },
+              { key: 'external_project_id', label: 'Repository (owner/repo)', target: 'external_project_id', type: 'resource_picker', required: true, placeholder: 'owner/repo', help_text: '', discover_kind: 'repos' },
+            ],
+          },
+        },
         {
           provider_code: 'opentelemetry',
           name: 'OpenTelemetry (OTLP)',
           category: 'traces',
-          phase: 4,
+          group_id: 'observability',
+          group_label: 'Observability',
+          short_description: 'Native OTLP/HTTP JSON receiver.',
           requires_base_url: false,
           auth_method: 'Per-project SHA-256 hashed ingest token',
           required_permissions: ['ingest_only'],
@@ -1459,13 +1498,31 @@ describe('BuildFlow Component & API Integration Tests', () => {
           available_metrics: ['api_latency_p95_ms', 'db_latency_ms'],
           unavailable_metrics: ['historical_pull_without_tempo_prometheus'],
           docs_url: 'https://opentelemetry.io/docs/specs/otlp/',
-          notes: 'OTLP/HTTP JSON supported in Phase 4.',
+          notes: 'OTLP/HTTP JSON supported natively.',
+          wizard: {
+            group_id: 'observability',
+            short_description: 'Native OTLP/HTTP JSON receiver.',
+            token_create_url: null,
+            token_button_label: null,
+            setup_guide_url: 'https://opentelemetry.io/docs/specs/otlp/',
+            setup_steps: ['Generate an ingest token inside BuildFlow.'],
+            security_warning: 'Stored as SHA-256 hash.',
+            supports_discovery: false,
+            supports_live_verification: true,
+            requires_credentials: false,
+            fields: [
+              { key: 'display_name', label: 'Connection Name', target: 'display_name', type: 'text', required: true, placeholder: 'Backend OTel', help_text: '' },
+              { key: 'environment', label: 'Environment', target: 'environment', type: 'select', required: true, default: 'prod', placeholder: '', help_text: '', options: [{ value: 'prod', label: 'Production' }] },
+            ],
+          },
         },
         {
           provider_code: 'grafana_cloud',
           name: 'Grafana',
           category: 'dashboards',
-          phase: 5,
+          group_id: 'observability',
+          group_label: 'Observability',
+          short_description: 'Server-side proxied Grafana dashboards.',
           requires_base_url: true,
           auth_method: 'Service Account Token',
           required_permissions: ['dashboards:read'],
@@ -1474,6 +1531,23 @@ describe('BuildFlow Component & API Integration Tests', () => {
           unavailable_metrics: ['direct_browser_token_embed'],
           docs_url: 'https://grafana.com/docs/grafana/latest/developers/http_api/',
           notes: 'Server-side proxy ONLY.',
+          wizard: {
+            group_id: 'observability',
+            short_description: 'Server-side proxied Grafana dashboards.',
+            token_create_url: null,
+            token_button_label: null,
+            setup_guide_url: 'https://grafana.com/docs/grafana/latest/developers/http_api/',
+            setup_steps: ['Create a Viewer service account token.'],
+            security_warning: 'Never exposed to browser.',
+            supports_discovery: true,
+            supports_live_verification: true,
+            requires_credentials: true,
+            fields: [
+              { key: 'display_name', label: 'Connection Name', target: 'display_name', type: 'text', required: true, placeholder: 'Grafana', help_text: '' },
+              { key: 'base_url', label: 'Grafana Instance URL', target: 'base_url', type: 'url', required: true, placeholder: 'https://grafana.example.com', help_text: '' },
+              { key: 'api_token', label: 'Service Account Token', target: 'credentials.api_token', type: 'password', required: true, placeholder: 'glsa_...', help_text: '' },
+            ],
+          },
         },
       ],
       otlp_protocols: {
@@ -1604,17 +1678,195 @@ describe('BuildFlow Component & API Integration Tests', () => {
     expect(screen.getAllByText('Unavailable').length).toBeGreaterThanOrEqual(8);
 
     await user.click(screen.getByRole('tab', { name: /Integrations/i }));
+    expect(screen.getByText('Connect a Service')).toBeInTheDocument();
+    expect(screen.getByText('OpenTelemetry (OTLP)')).toBeInTheDocument();
+    expect(screen.getByText('Grafana')).toBeInTheDocument();
+
+    // Expand Security & OTLP summary
+    await user.click(screen.getByText(/Security, Proxy & OTLP Protocol Guarantees/i));
     expect(screen.getByText(/server_side_proxy_only/i)).toBeInTheDocument();
     expect(screen.getByText('OTLP/HTTP JSON')).toBeInTheDocument();
     expect(screen.getByText('OTLP/gRPC')).toBeInTheDocument();
-    expect(screen.getByText('Supported Provider Capability Matrix (2)')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /Add Connection/i }));
-    await user.type(screen.getByLabelText(/Display Name/i), 'Prod API OTel');
-    await user.click(screen.getByRole('button', { name: 'Save Connection' }));
+    // Connect OpenTelemetry via 3-step guided wizard
+    const otelCard = screen.getByRole('heading', { name: 'OpenTelemetry (OTLP)' }).closest('div.bg-surface-container-lowest') as HTMLElement;
+    await user.click(within(otelCard).getByRole('button', { name: 'Connect' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Connect OpenTelemetry (OTLP)' });
+    await user.click(within(dialog).getByRole('button', { name: /Continue to Credentials/i }));
+    const nameInput = within(dialog).getByLabelText(/Connection Name/i);
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Prod API OTel');
+    await user.click(within(dialog).getByRole('button', { name: /Continue to Verify/i }));
+    await user.click(within(dialog).getByRole('button', { name: /Generate Ingest Token & Connect/i }));
 
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('bf_otel_once_only_token_value')).toBeInTheDocument();
+    expect(screen.getByText(/OTEL_EXPORTER_OTLP_PROTOCOL=http\/json/i)).toBeInTheDocument();
+  });
+
+  it('MonitoringPage Connection Wizard hides irrelevant fields for GitHub, discovers repos, and verifies before saving', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'getProjectDetail').mockResolvedValue(sampleProjectDetail);
+    vi.spyOn(apiClient, 'getMonitoringCapabilities').mockResolvedValue({
+      groups: [{ id: 'source_deploy', label: 'Source Control & Deployment', description: '', order: 1 }],
+      providers: [
+        {
+          provider_code: 'github',
+          name: 'GitHub',
+          category: 'deployments',
+          group_id: 'source_deploy',
+          group_label: 'Source Control & Deployment',
+          short_description: 'Repository deployments, commits, and workflow runs.',
+          requires_base_url: false,
+          auth_method: 'Fine-grained PAT',
+          required_permissions: ['deployments:read', 'contents:read'],
+          rate_limit: '5,000 req/hr',
+          available_metrics: ['deployments', 'commits'],
+          unavailable_metrics: ['cpu_ram'],
+          docs_url: 'https://docs.github.com/en/rest',
+          notes: 'Read-only.',
+          wizard: {
+            group_id: 'source_deploy',
+            short_description: 'Repository deployments, commits, and workflow runs.',
+            token_create_url: 'https://github.com/settings/personal-access-tokens/new',
+            token_button_label: 'Generate GitHub Token',
+            setup_guide_url: 'https://docs.github.com/en/rest',
+            setup_steps: ['Generate a read-only fine-grained token.'],
+            security_warning: 'Never grant write permissions.',
+            supports_discovery: true,
+            supports_live_verification: true,
+            requires_credentials: true,
+            fields: [
+              { key: 'display_name', label: 'Connection Name', target: 'display_name', type: 'text', required: true, placeholder: 'Main Repo', help_text: '' },
+              { key: 'api_token', label: 'Fine-Grained Personal Access Token', target: 'credentials.api_token', type: 'password', required: true, placeholder: 'github_pat_...', help_text: '' },
+              { key: 'external_project_id', label: 'Repository (owner/repo)', target: 'external_project_id', type: 'resource_picker', required: true, placeholder: 'owner/repo', help_text: '', discover_kind: 'repos' },
+            ],
+          },
+        },
+      ],
+      otlp_protocols: {
+        otlp_http_json: { supported: true, content_type: 'application/json', notes: '' },
+        otlp_http_protobuf: { supported: false, content_type: 'application/x-protobuf', notes: '' },
+        otlp_grpc: { supported: false, content_type: 'application/grpc', notes: '' },
+      },
+      retention_policy: {
+        max_log_entries_per_project: 500,
+        max_traces_per_project: 200,
+        max_metric_points_per_series: 1000,
+        retention_days_default: 30,
+        clock_skew_tolerance_seconds: 120,
+      },
+      security: {
+        rate_limiter: 'shared_db_sliding_window',
+        grafana_access_mode: 'server_side_proxy_only',
+        dedicated_encryption_key: true,
+        secret_storage_note: 'Encrypted.',
+      },
+    });
+    vi.spyOn(apiClient, 'listMonitoringConnections').mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(apiClient, 'listMonitoringDeployments').mockResolvedValue({ items: [], total: 0, time_range: '24h', environment: 'all', provider: 'all', connected_deploy_sources: [] });
+    vi.spyOn(apiClient, 'listMonitoringIncidents').mockResolvedValue({ items: [], total: 0, open_count: 0, time_range: '24h', environment: 'all', status_filter: 'all', severity_filter: 'all', connected_incident_sources: [] });
+    vi.spyOn(apiClient, 'listMonitoringLogs').mockResolvedValue({ items: [], total: 0, time_range: '24h', environment: 'all' });
+    vi.spyOn(apiClient, 'listMonitoringTraces').mockResolvedValue({ items: [], total: 0, time_range: '24h', environment: 'all' });
+    vi.spyOn(apiClient, 'getMonitoringAnalytics').mockResolvedValue({ latest: null, history: [], connected_analytics_sources: [] });
+    vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
+      project_id: 1,
+      project_name: 'NovaMart E-Commerce',
+      time_range: '24h',
+      environment: 'all',
+      health_status: 'no_sources',
+      connected_count: 0,
+      connections: [],
+      metrics: {},
+      latest_deployment: null,
+      open_incidents_count: 0,
+      recent_correlations: [],
+      clock_skew_tolerance_seconds: 120,
+      retention_policy: { max_logs: 500, max_traces: 200, max_metric_points_per_series: 1000, retention_days: 30 },
+    });
+
+    const discSpy = vi.spyOn(apiClient, 'discoverMonitoringResources').mockResolvedValue({
+      ok: true,
+      error_code: 'success',
+      account_label: 'octocat',
+      resources: { repos: [{ value: 'octocat/web', label: 'octocat/web', meta: 'Private' }] },
+      message: 'Found 1 accessible GitHub repository.',
+    });
+    const verifySpy = vi.spyOn(apiClient, 'verifyMonitoringConnection').mockResolvedValue({
+      ok: true,
+      status: 'connected',
+      error_code: 'success',
+      message: 'Connected to GitHub repository octocat/web (read-only).',
+      details: {},
+    });
+    const createSpy = vi.spyOn(apiClient, 'createMonitoringConnection').mockResolvedValue({
+      id: 99,
+      project_id: 1,
+      provider_id: 1,
+      provider_code: 'github',
+      provider_name: 'GitHub',
+      category: 'deployments',
+      environment: 'prod',
+      display_name: 'GitHub (Prod)',
+      base_url: null,
+      external_org: null,
+      external_project_id: 'octocat/web',
+      service_name: null,
+      credentials_configured: true,
+      credentials_updated_at: null,
+      has_active_ingest_token: false,
+      ingest_token_prefix: null,
+      status: 'connected',
+      poll_interval_minutes: 15,
+      last_sync_at: '2026-12-22T12:00:00Z',
+      last_error: null,
+      capabilities: {},
+      enabled: true,
+      created_at: '2026-12-22T12:00:00Z',
+      updated_at: '2026-12-22T12:00:00Z',
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/projects/1/monitoring']}>
+        <Routes>
+          <Route path="/projects/:projectId/monitoring" element={<MonitoringPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await user.click(await screen.findByRole('tab', { name: /Integrations/i }));
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Connect GitHub' });
+
+    // Step 1: Official Generate Token link
+    const genLink = within(dialog).getByRole('link', { name: /Generate GitHub Token/i });
+    expect(genLink).toHaveAttribute('href', 'https://github.com/settings/personal-access-tokens/new');
+    expect(genLink).toHaveAttribute('target', '_blank');
+    await user.click(within(dialog).getByRole('button', { name: /Continue to Credentials/i }));
+
+    // Step 2: Irrelevant fields (Base URL, Service Name, External Org) are NOT rendered!
+    expect(within(dialog).queryByLabelText(/Base URL/i)).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/Service Name/i)).not.toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText(/Fine-Grained Personal Access Token/i), 'github_pat_test');
+    await user.click(within(dialog).getByRole('button', { name: /Load Resources/i }));
+    await waitFor(() => expect(discSpy).toHaveBeenCalledTimes(1));
+
+    await user.selectOptions(within(dialog).getByLabelText(/Repository/i), 'octocat/web');
+    await user.click(within(dialog).getByRole('button', { name: /Continue to Verify/i }));
+
+    // Step 3: Real verification + verify_on_save
+    await user.click(within(dialog).getByRole('button', { name: /Test Connection/i }));
+    await waitFor(() => expect(verifySpy).toHaveBeenCalledTimes(1));
+    expect(await within(dialog).findByText('Verified')).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: /Verify & Connect/i }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy.mock.calls[0][1]).toMatchObject({
+      provider_code: 'github',
+      external_project_id: 'octocat/web',
+      verify_on_save: true,
+      save_as_pending: false,
+    });
   });
 
   it('MonitoringPage Deployments tab displays real synced deployments and triggers Sync', async () => {

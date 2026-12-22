@@ -5,6 +5,11 @@ from __future__ import annotations
 import importlib.util
 from typing import Any
 
+from app.services.monitoring.provider_schemas import (
+    PROVIDER_GROUPS,
+    PROVIDER_WIZARD_SCHEMAS,
+)
+
 
 def otlp_protobuf_supported() -> bool:
     try:
@@ -254,6 +259,13 @@ PROVIDER_CAPABILITIES: list[dict[str, Any]] = [
     },
 ]
 
-CAPABILITY_BY_CODE: dict[str, dict[str, Any]] = {
-    c["provider_code"]: c for c in PROVIDER_CAPABILITIES
-}
+CAPABILITY_BY_CODE: dict[str, dict[str, Any]] = {}
+for _cap in PROVIDER_CAPABILITIES:
+    _wiz = PROVIDER_WIZARD_SCHEMAS.get(_cap["provider_code"], {})
+    _gid = _wiz.get("group_id", "observability")
+    _gmeta = next((g for g in PROVIDER_GROUPS if g["id"] == _gid), {"label": "Observability"})
+    _cap["group_id"] = _gid
+    _cap["group_label"] = _gmeta["label"]
+    _cap["short_description"] = _wiz.get("short_description", _cap.get("notes", ""))
+    _cap["wizard"] = _wiz
+    CAPABILITY_BY_CODE[_cap["provider_code"]] = _cap

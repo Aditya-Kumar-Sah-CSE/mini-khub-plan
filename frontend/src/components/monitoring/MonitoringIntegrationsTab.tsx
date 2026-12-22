@@ -1,24 +1,28 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Copy,
-  ExternalLink,
   KeyRound,
+  Pencil,
   Plus,
   RefreshCw,
-  ShieldAlert,
+  Search,
+  ShieldCheck,
   Trash2,
   Unplug,
 } from 'lucide-react';
-import { apiClient } from '../../services/apiClient';
+import { API_BASE_URL, apiClient } from '../../services/apiClient';
 import type {
   GrafanaDashboardSummary,
   MonitoringCapabilitiesPayload,
   MonitoringConnection,
-  MonitoringEnvironment,
   MonitoringProviderCapability,
+  MonitoringProviderGroup,
 } from '../../types/monitoring';
 import { extractErrorMessage } from '../../utils/format';
+import { Modal } from '../common/Modal';
+import { ConnectionWizardModal } from './ConnectionWizardModal';
+import { ProviderIcon } from './providerIcons';
 
 interface MonitoringIntegrationsTabProps {
   projectId: number;
@@ -27,7 +31,7 @@ interface MonitoringIntegrationsTabProps {
   onRefresh: (message: string) => void;
 }
 
-const DEPLOY_CODES = new Set([
+const SYNC_SUPPORTED_CODES = new Set([
   'github',
   'vercel',
   'render',
@@ -43,17 +47,30 @@ const DEPLOY_CODES = new Set([
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   connected: { label: 'Connected', cls: 'bg-success-container text-on-success-container' },
-  configured: { label: 'Ready to sync', cls: 'bg-secondary-container text-on-secondary-container' },
+  pending_verification: {
+    label: 'Pending Verification',
+    cls: 'bg-warning-container text-on-warning-container',
+  },
+  configured: { label: 'Ready to Sync', cls: 'bg-secondary-container text-on-secondary-container' },
   pending_phase: {
-    label: 'Config validated (adapter pending)',
-    cls: 'bg-secondary-container text-on-secondary-container',
+    label: 'Pending Setup',
+    cls: 'bg-warning-container text-on-warning-container',
   },
   not_configured: {
-    label: 'Not configured',
+    label: 'Not Connected',
     cls: 'bg-surface-container-high text-on-surface-variant',
   },
   error: { label: 'Error', cls: 'bg-error-container text-on-error-container' },
 };
+
+const FALLBACK_GROUPS: MonitoringProviderGroup[] = [
+  { id: 'source_deploy', label: 'Source Control & Deployment', description: '', order: 1 },
+  { id: 'errors', label: 'Error Monitoring', description: '', order: 2 },
+  { id: 'observability', label: 'Observability', description: '', order: 3 },
+  { id: 'analytics', label: 'Product Analytics', description: '', order: 4 },
+  { id: 'uptime', label: 'Uptime Monitoring', description: '', order: 5 },
+  { id: 'cloud', label: 'Cloud Monitoring', description: '', order: 6 },
+];
 
 export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps> = ({
   projectId,
@@ -61,72 +78,83 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
   connections,
   onRefresh,
 }) => {
-  const [formOpen, setFormOpen] = useState(false);
-  const [providerCode, setProviderCode] = useState<string>('opentelemetry');
-  const [displayName, setDisplayName] = useState('');
-  const [environment, setEnvironment] = useState<MonitoringEnvironment>('prod');
-  const [baseUrl, setBaseUrl] = useState('');
-  const [externalOrg, setExternalOrg] = useState('');
-  const [externalProjectId, setExternalProjectId] = useState('');
-  const [serviceName, setServiceName] = useState('');
-  const [secretToken, setSecretToken] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [oneTimeToken, setOneTimeToken] = useState<{ label: string; token: string } | null>(null);
+  const [search, setSearch] = useState('');
+  const [activeGroup, setActiveGroup] = useState<string>('all');
+  const [wizardProvider, setWizardProvider] = useState<MonitoringProviderCapability | null>(null);
+  const [editingConn, setEditingConn] = useState<MonitoringConnection | null>(null);
+  const [disconnectTarget, setDisconnectTarget] = useState<MonitoringConnection | null>(null);
+  const [oneTimeToken, setOneTimeToken] = useState<{ label: string; token: string; serviceName?: string | null } | null>(null);
   const [actionBusyId, setActionBusyId] = useState<number | null>(null);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [grafanaList, setGrafanaList] = useState<{
     connName: string;
     items: GrafanaDashboardSummary[];
   } | null>(null);
 
-  const selectedCap: MonitoringProviderCapability | undefined = capabilities.providers.find(
-    (p) => p.provider_code === providerCode
-  );
+  const groups = useMemo(() => {
+    const raw = capabilities.groups && capabilities.groups.length > 0 ? capabilities.groups : FALLBACK_GROUPS;
+    return [...raw].sort((a, b) => a.order - b.order);
+  }, [capabilities.groups]);
 
-  const resetForm = () => {
-    setDisplayName('');
-    setBaseUrl('');
-    setExternalOrg('');
-    setExternalProjectId('');
-    setServiceName('');
-    setSecretToken('');
-    setFormError(null);
+  const connectionsByProvider = useMemo(() => {
+    const map = new Map<string, MonitoringConnection[]>();
+    for (const c of connections) {
+      const list = map.get(c.provider_code) ?? [];
+      list.push(c);
+      map.set(c.provider_code, list);
+    }
+    return map;
+  }, [connections]);
+
+  const filteredGroups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return groups
+      .filter((g) => activeGroup === 'all' || g.id === activeGroup)
+      .map((g) => {
+        const items = capabilities.providers.filter((p) => {
+          const gid = p.group_id || p.wizard?.group_id || 'observability';
+          if (gid !== g.id) return false;
+          if (!q) return true;
+          return (
+            p.name.toLowerCase().includes(q) ||
+            (p.short_description || p.notes || '').toLowerCase().includes(q) ||
+            p.available_metrics.some((m) => m.toLowerCase().includes(q))
+          );
+        });
+        return { ...g, providers: items };
+      })
+      .filter((g) => g.providers.length > 0);
+  }, [groups, capabilities.providers, activeGroup, search]);
+
+  const openWizardForCreate = (provider: MonitoringProviderCapability) => {
+    setEditingConn(null);
+    setWizardProvider(provider);
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!displayName.trim()) {
-      setFormError('Display name is required.');
-      return;
-    }
-    setSubmitting(true);
-    setFormError(null);
-    try {
-      const created = await apiClient.createMonitoringConnection(projectId, {
-        provider_code: providerCode,
-        environment,
-        display_name: displayName.trim(),
-        base_url: baseUrl.trim() || null,
-        external_org: externalOrg.trim() || null,
-        external_project_id: externalProjectId.trim() || null,
-        service_name: serviceName.trim() || null,
-        credentials: secretToken.trim() ? { api_token: secretToken.trim() } : undefined,
+  const openWizardForEdit = (conn: MonitoringConnection) => {
+    const provider = capabilities.providers.find((p) => p.provider_code === conn.provider_code);
+    if (!provider) return;
+    setEditingConn(conn);
+    setWizardProvider(provider);
+  };
+
+  const handleWizardSaved = (conn: MonitoringConnection, isEdit: boolean) => {
+    setWizardProvider(null);
+    setEditingConn(null);
+    if (conn.newly_generated_ingest_token) {
+      setOneTimeToken({
+        label: conn.display_name,
+        token: conn.newly_generated_ingest_token,
+        serviceName: conn.service_name,
       });
-      if (created.newly_generated_ingest_token) {
-        setOneTimeToken({
-          label: created.display_name,
-          token: created.newly_generated_ingest_token,
-        });
-      }
-      resetForm();
-      setFormOpen(false);
-      onRefresh(`Added ${created.display_name} (${created.provider_name}).`);
-    } catch (err) {
-      setFormError(extractErrorMessage(err, 'Failed to save monitoring connection.'));
-    } finally {
-      setSubmitting(false);
     }
+    onRefresh(
+      isEdit
+        ? `Updated ${conn.display_name}.`
+        : conn.status === 'connected'
+          ? `Verified & connected ${conn.display_name}.`
+          : `Saved ${conn.display_name} (${STATUS_BADGE[conn.status]?.label ?? conn.status}).`
+    );
   };
 
   const handleTest = async (conn: MonitoringConnection) => {
@@ -134,10 +162,10 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
     setActionMessage(null);
     try {
       const res = await apiClient.testMonitoringConnection(projectId, conn.id);
-      setActionMessage(`${conn.display_name}: ${res.message}`);
+      setActionMessage({ ok: res.ok, text: `${conn.display_name}: ${res.message}` });
       onRefresh(res.ok ? `Checked ${conn.display_name}` : `${conn.display_name} needs attention`);
     } catch (err) {
-      setActionMessage(extractErrorMessage(err, 'Connection check failed.'));
+      setActionMessage({ ok: false, text: extractErrorMessage(err, 'Connection check failed.') });
     } finally {
       setActionBusyId(null);
     }
@@ -149,13 +177,11 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
     try {
       const res = await apiClient.syncMonitoringConnection(projectId, conn.id);
       const extra =
-        res.unavailable_reasons.length > 0
-          ? ` (Limits: ${res.unavailable_reasons.join(' ')})`
-          : '';
-      setActionMessage(`${conn.display_name}: ${res.message}${extra}`);
+        res.unavailable_reasons.length > 0 ? ` (${res.unavailable_reasons.join(' ')})` : '';
+      setActionMessage({ ok: res.ok, text: `${conn.display_name}: ${res.message}${extra}` });
       onRefresh(res.ok ? `Synced ${conn.display_name}` : `${conn.display_name} sync failed`);
     } catch (err) {
-      setActionMessage(extractErrorMessage(err, 'Sync failed.'));
+      setActionMessage({ ok: false, text: extractErrorMessage(err, 'Sync failed.') });
     } finally {
       setActionBusyId(null);
     }
@@ -168,7 +194,7 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
       const res = await apiClient.listGrafanaDashboards(projectId, conn.id);
       setGrafanaList({ connName: conn.display_name, items: res.items });
     } catch (err) {
-      setActionMessage(extractErrorMessage(err, 'Unable to load Grafana dashboards via proxy.'));
+      setActionMessage({ ok: false, text: extractErrorMessage(err, 'Unable to load Grafana dashboards.') });
     } finally {
       setActionBusyId(null);
     }
@@ -182,11 +208,12 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
         setOneTimeToken({
           label: `${updated.display_name} (rotated)`,
           token: updated.newly_generated_ingest_token,
+          serviceName: updated.service_name,
         });
       }
       onRefresh(`Rotated OTLP ingest token for ${conn.display_name}.`);
     } catch (err) {
-      setActionMessage(extractErrorMessage(err, 'Failed to rotate token.'));
+      setActionMessage({ ok: false, text: extractErrorMessage(err, 'Failed to rotate token.') });
     } finally {
       setActionBusyId(null);
     }
@@ -199,53 +226,63 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
       setOneTimeToken(null);
       onRefresh(`Revoked OTLP ingest token for ${conn.display_name}.`);
     } catch (err) {
-      setActionMessage(extractErrorMessage(err, 'Failed to revoke token.'));
+      setActionMessage({ ok: false, text: extractErrorMessage(err, 'Failed to revoke token.') });
     } finally {
       setActionBusyId(null);
     }
   };
 
-  const handleDelete = async (conn: MonitoringConnection) => {
-    setActionBusyId(conn.id);
+  const confirmDisconnect = async () => {
+    if (!disconnectTarget) return;
+    const target = disconnectTarget;
+    setDisconnectTarget(null);
+    setActionBusyId(target.id);
     try {
-      await apiClient.deleteMonitoringConnection(projectId, conn.id);
-      onRefresh(`Removed ${conn.display_name}.`);
+      await apiClient.deleteMonitoringConnection(projectId, target.id);
+      onRefresh(`Disconnected ${target.display_name}.`);
     } catch (err) {
-      setActionMessage(extractErrorMessage(err, 'Failed to remove connection.'));
+      setActionMessage({ ok: false, text: extractErrorMessage(err, 'Failed to disconnect service.') });
     } finally {
       setActionBusyId(null);
     }
   };
 
-  const handleCopyToken = async (value: string) => {
+  const copyText = async (value: string, label: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      setActionMessage('Ingest token copied to clipboard.');
+      setActionMessage({ ok: true, text: `${label} copied to clipboard.` });
     } catch {
-      setActionMessage('Unable to copy automatically — please copy the token manually.');
+      setActionMessage({ ok: false, text: `Unable to copy automatically — copy ${label} manually.` });
     }
   };
+
+  const otelEndpoint = oneTimeToken
+    ? `${API_BASE_URL}/monitoring/ingest/otel/${oneTimeToken.token}/v1`
+    : '';
+  const otelEnvSnippet = oneTimeToken
+    ? [
+        `OTEL_SERVICE_NAME=${oneTimeToken.serviceName || 'my-app'}`,
+        'OTEL_EXPORTER_OTLP_PROTOCOL=http/json',
+        `OTEL_EXPORTER_OTLP_ENDPOINT=${otelEndpoint}`,
+      ].join('\n')
+    : '';
 
   return (
     <div className="flex flex-col gap-gutter-lg">
-      {/* One-time OTLP ingest token disclosure */}
+      {/* One-time OTLP Ingest Token & Env Var Snippet */}
       {oneTimeToken && (
-        <div className="bg-warning-container text-on-warning-container border border-outline-variant rounded-lg p-gutter-lg flex flex-col gap-2">
+        <div className="bg-warning-container/70 text-on-warning-container border border-warning/30 rounded-lg p-gutter-lg flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <div className="inline-flex items-center gap-2 font-label text-label-md">
               <KeyRound className="w-4 h-4" aria-hidden="true" />
               One-Time OTLP Ingest Token — {oneTimeToken.label}
             </div>
-            <button
-              type="button"
-              onClick={() => setOneTimeToken(null)}
-              className="text-label-sm underline"
-            >
+            <button type="button" onClick={() => setOneTimeToken(null)} className="text-label-sm underline">
               Dismiss
             </button>
           </div>
           <p className="text-body-sm">
-            Copy this token now — BuildFlow stores only its SHA-256 hash and will never display it again.
+            Copy now — BuildFlow stores only the SHA-256 hash and will never show this token again.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <code className="px-2.5 py-1.5 rounded bg-surface-container-lowest text-on-surface border border-outline-variant text-xs break-all">
@@ -253,345 +290,148 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
             </code>
             <button
               type="button"
-              onClick={() => handleCopyToken(oneTimeToken.token)}
+              onClick={() => copyText(oneTimeToken.token, 'OTLP token')}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-primary text-on-primary text-label-sm"
             >
               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-              Copy
+              Copy Token
             </button>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-label-sm font-medium">Environment Variables (OTLP/HTTP JSON)</span>
+              <button
+                type="button"
+                onClick={() => copyText(otelEnvSnippet, 'Environment snippet')}
+                className="text-label-sm underline"
+              >
+                Copy snippet
+              </button>
+            </div>
+            <pre className="p-2.5 rounded bg-surface-container-lowest text-on-surface border border-outline-variant text-xs overflow-x-auto">
+              {otelEnvSnippet}
+            </pre>
           </div>
         </div>
       )}
 
-      {/* Security & Protocol Notes */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-md">
-        <div className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-lg flex flex-col gap-2">
-          <div className="inline-flex items-center gap-2 font-label text-label-md text-on-surface">
-            <ShieldAlert className="w-4 h-4 text-secondary" aria-hidden="true" />
-            Security &amp; Proxy Guarantees
-          </div>
-          <ul className="text-body-sm text-on-surface-variant flex flex-col gap-1 list-disc pl-5">
-            <li>
-              <strong>Grafana access:</strong> {capabilities.security.grafana_access_mode} — service tokens are never sent to the browser.
-            </li>
-            <li>
-              <strong>Rate limiter:</strong> {capabilities.security.rate_limiter} (shared across workers).
-            </li>
-            <li>
-              <strong>SSRF guard:</strong> HTTPS enforced, DNS resolved &amp; checked, private/metadata/redirect hops blocked.
-            </li>
-            <li>{capabilities.security.secret_storage_note}</li>
-          </ul>
+      {actionMessage && (
+        <div
+          role="status"
+          className={`px-gutter-md py-gutter-sm rounded-lg border text-body-sm ${
+            actionMessage.ok
+              ? 'bg-success-container/40 border-success/30 text-on-success-container'
+              : 'bg-error-container/50 border-error/30 text-on-error-container'
+          }`}
+        >
+          {actionMessage.text}
         </div>
+      )}
 
-        <div className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-lg flex flex-col gap-2">
-          <div className="font-label text-label-md text-on-surface">
-            OTLP Protocol Compatibility
+      {/* Grafana Server-Side Proxy Browser */}
+      {grafanaList && (
+        <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-gutter-lg flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-label text-label-md text-on-surface">
+              Grafana Dashboards — {grafanaList.connName} (server-side proxy only)
+            </span>
+            <button type="button" onClick={() => setGrafanaList(null)} className="text-label-sm underline">
+              Close
+            </button>
           </div>
-          <ul className="text-body-sm flex flex-col gap-1.5">
-            {(
-              [
-                ['OTLP/HTTP JSON', capabilities.otlp_protocols.otlp_http_json],
-                ['OTLP/HTTP Protobuf', capabilities.otlp_protocols.otlp_http_protobuf],
-                ['OTLP/gRPC', capabilities.otlp_protocols.otlp_grpc],
-              ] as const
-            ).map(([label, info]) => (
-              <li key={label} className="flex flex-col border-b border-outline-variant pb-1 last:border-none">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-label text-label-sm text-on-surface">{label}</span>
-                  <span
-                    className={`px-2 py-0.5 rounded text-label-sm ${
-                      info.supported
-                        ? 'bg-success-container text-on-success-container'
-                        : 'bg-surface-container-high text-on-surface-variant'
-                    }`}
-                  >
-                    {info.supported ? 'Supported' : 'Not enabled'}
+          {grafanaList.items.length === 0 ? (
+            <p className="text-body-sm text-on-surface-variant">No dashboards visible to this service account.</p>
+          ) : (
+            <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-body-sm">
+              {grafanaList.items.map((d) => (
+                <li
+                  key={d.uid}
+                  className="rounded border border-outline-variant bg-surface-container-low px-3 py-2 flex flex-col"
+                >
+                  <span className="font-label text-label-sm text-on-surface">{d.title}</span>
+                  <span className="text-label-sm text-on-surface-variant">
+                    {d.folder_title} · <span className="font-mono">{d.uid}</span>
                   </span>
-                </div>
-                <span className="text-label-sm text-on-surface-variant">{info.notes}</span>
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
-      </div>
+      )}
 
-      {/* Connected Sources */}
-      <section className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md">
-        <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
-          <div>
-            <h2 className="font-headline text-title-md text-on-surface">
-              Project Monitoring Connections ({connections.length})
-            </h2>
-            <p className="text-body-sm text-on-surface-variant">
-              Credentials are encrypted at rest with Fernet and never returned by the API.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setFormOpen((v) => !v);
-              setFormError(null);
-            }}
-            className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-container"
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            {formOpen ? 'Cancel' : 'Add Connection'}
-          </button>
-        </div>
-
-        {actionMessage && (
-          <div className="px-gutter-md py-gutter-sm rounded bg-surface-container-low border border-outline-variant text-body-sm text-on-surface">
-            {actionMessage}
-          </div>
-        )}
-
-        {grafanaList && (
-          <div className="rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-label text-label-md text-on-surface">
-                Grafana Dashboards — {grafanaList.connName} (server-side proxy only)
-              </span>
-              <button
-                type="button"
-                onClick={() => setGrafanaList(null)}
-                className="text-label-sm underline"
-              >
-                Close
-              </button>
-            </div>
-            {grafanaList.items.length === 0 ? (
-              <p className="text-body-sm text-on-surface-variant">No dashboards visible to this service account.</p>
-            ) : (
-              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-body-sm">
-                {grafanaList.items.map((d) => (
-                  <li
-                    key={d.uid}
-                    className="rounded border border-outline-variant bg-surface-container-lowest px-3 py-2 flex flex-col"
-                  >
-                    <span className="font-label text-label-sm text-on-surface">{d.title}</span>
-                    <span className="text-label-sm text-on-surface-variant">
-                      {d.folder_title} · uid: <span className="font-mono">{d.uid}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-
-        {formOpen && (
-          <form
-            onSubmit={handleCreate}
-            className="bg-surface-container-low border border-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md"
-          >
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-md">
-              <label className="flex flex-col gap-1 text-label-sm text-on-surface">
-                Provider
-                <select
-                  value={providerCode}
-                  onChange={(e) => setProviderCode(e.target.value)}
-                  className="rounded border border-outline-variant bg-surface-container-lowest px-2.5 py-2 text-body-sm"
-                >
-                  {capabilities.providers.map((p) => (
-                    <option key={p.provider_code} value={p.provider_code}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex flex-col gap-1 text-label-sm text-on-surface">
-                Display Name *
-                <input
-                  type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="e.g., Prod Backend OTel"
-                  className="rounded border border-outline-variant bg-surface-container-lowest px-2.5 py-2 text-body-sm"
-                  required
-                />
-              </label>
-
-              <label className="flex flex-col gap-1 text-label-sm text-on-surface">
-                Environment
-                <select
-                  value={environment}
-                  onChange={(e) => setEnvironment(e.target.value as MonitoringEnvironment)}
-                  className="rounded border border-outline-variant bg-surface-container-lowest px-2.5 py-2 text-body-sm"
-                >
-                  <option value="prod">Production</option>
-                  <option value="staging">Staging</option>
-                  <option value="dev">Development</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
-              <label className="flex flex-col gap-1 text-label-sm text-on-surface">
-                Base URL {selectedCap?.requires_base_url ? '*' : '(optional)'}
-                <input
-                  type="url"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="https://prometheus.example.com"
-                  required={Boolean(selectedCap?.requires_base_url)}
-                  className="rounded border border-outline-variant bg-surface-container-lowest px-2.5 py-2 text-body-sm"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1 text-label-sm text-on-surface">
-                Service Name (optional)
-                <input
-                  type="text"
-                  value={serviceName}
-                  onChange={(e) => setServiceName(e.target.value)}
-                  placeholder="e.g., api-server"
-                  className="rounded border border-outline-variant bg-surface-container-lowest px-2.5 py-2 text-body-sm"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1 text-label-sm text-on-surface">
-                External Org / Workspace (optional)
-                <input
-                  type="text"
-                  value={externalOrg}
-                  onChange={(e) => setExternalOrg(e.target.value)}
-                  placeholder="e.g., my-org"
-                  className="rounded border border-outline-variant bg-surface-container-lowest px-2.5 py-2 text-body-sm"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1 text-label-sm text-on-surface">
-                External Project / Repo ID (optional)
-                <input
-                  type="text"
-                  value={externalProjectId}
-                  onChange={(e) => setExternalProjectId(e.target.value)}
-                  placeholder="e.g., owner/repo"
-                  className="rounded border border-outline-variant bg-surface-container-lowest px-2.5 py-2 text-body-sm"
-                />
-              </label>
-            </div>
-
-            {providerCode !== 'opentelemetry' ? (
-              <label className="flex flex-col gap-1 text-label-sm text-on-surface">
-                Read-Only API Token / Key (encrypted at rest, cleared after save)
-                <input
-                  type="password"
-                  value={secretToken}
-                  onChange={(e) => setSecretToken(e.target.value)}
-                  placeholder="Leave blank to configure later"
-                  autoComplete="new-password"
-                  className="rounded border border-outline-variant bg-surface-container-lowest px-2.5 py-2 text-body-sm"
-                />
-              </label>
-            ) : (
-              <p className="text-body-sm text-on-surface-variant">
-                Saving an OpenTelemetry connection automatically generates a one-time, SHA-256 hashed ingest token.
-              </p>
-            )}
-
-            {selectedCap && (
-              <p className="text-label-sm text-on-surface-variant">
-                Auth: <strong>{selectedCap.auth_method}</strong> · Rate limit: {selectedCap.rate_limit}
-              </p>
-            )}
-
-            {formError && (
-              <div className="rounded bg-error-container text-on-error-container px-gutter-md py-gutter-sm text-body-sm">
-                {formError}
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-gutter-sm">
-              <button
-                type="button"
-                onClick={() => {
-                  resetForm();
-                  setFormOpen(false);
-                }}
-                className="px-gutter-md py-gutter-sm rounded border border-outline-variant bg-surface-container-lowest font-label text-label-sm"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-sm disabled:opacity-50"
-              >
-                {submitting ? 'Saving...' : 'Save Connection'}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {connections.length === 0 ? (
-          <div className="text-body-sm text-on-surface-variant py-gutter-lg text-center border border-dashed border-outline-variant rounded">
-            No monitoring connections added for this project yet.
-          </div>
-        ) : (
-          <div className="flex flex-col gap-gutter-sm">
+      {/* Connected Services */}
+      {connections.length > 0 && (
+        <section className="flex flex-col gap-gutter-sm">
+          <h2 className="font-headline text-title-md text-on-surface">
+            Connected Services ({connections.length})
+          </h2>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-md">
             {connections.map((conn) => {
               const badge = STATUS_BADGE[conn.status] ?? STATUS_BADGE.not_configured;
               const isBusy = actionBusyId === conn.id;
               return (
                 <div
                   key={conn.id}
-                  className="border border-outline-variant rounded-lg p-gutter-md flex flex-col lg:flex-row lg:items-center justify-between gap-gutter-md"
+                  className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-lg flex flex-col justify-between gap-gutter-md"
                 >
-                  <div className="flex flex-col gap-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-label text-label-lg text-on-surface">
-                        {conn.display_name}
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-surface-container-high text-label-sm">
-                        {conn.provider_name}
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-surface-container-low text-label-sm uppercase">
-                        {conn.environment}
-                      </span>
-                      <span className={`px-2 py-0.5 rounded text-label-sm ${badge.cls}`}>
-                        {badge.label}
-                      </span>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <ProviderIcon code={conn.provider_code} />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-label text-label-lg text-on-surface truncate">
+                            {conn.display_name}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded text-label-sm ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                        </div>
+                        <div className="text-label-sm text-on-surface-variant flex flex-wrap gap-x-2 gap-y-0.5 mt-0.5">
+                          <span>{conn.provider_name}</span>
+                          <span className="uppercase">· {conn.environment}</span>
+                          {conn.external_org && <span>· {conn.external_org}</span>}
+                          {conn.external_project_id && (
+                            <span className="truncate">· {conn.external_project_id}</span>
+                          )}
+                        </div>
+                        <div className="text-label-sm text-on-surface-variant mt-1">
+                          {conn.credentials_configured
+                            ? 'Encrypted credential saved'
+                            : conn.provider_code === 'opentelemetry'
+                              ? conn.has_active_ingest_token
+                                ? `Active push token (${conn.ingest_token_prefix})`
+                                : 'No active token'
+                              : 'No credentials stored'}
+                          {conn.last_sync_at ? ` · Last sync: ${conn.last_sync_at}` : ''}
+                        </div>
+                        {conn.last_error && (
+                          <p className="text-label-sm text-error mt-1">{conn.last_error}</p>
+                        )}
+                      </div>
                     </div>
-                    <div className="text-label-sm text-on-surface-variant flex flex-wrap gap-x-3 gap-y-0.5">
-                      <span>
-                        Credentials:{' '}
-                        {conn.credentials_configured
-                          ? 'Encrypted & saved'
-                          : conn.provider_code === 'opentelemetry'
-                            ? conn.has_active_ingest_token
-                              ? `Active token (${conn.ingest_token_prefix})`
-                              : 'No active token'
-                            : 'Not set'}
-                      </span>
-                      {conn.base_url && <span className="truncate">URL: {conn.base_url}</span>}
-                      {conn.last_sync_at && <span>Checked: {conn.last_sync_at}</span>}
-                    </div>
-                    {conn.last_error && (
-                      <p className="text-label-sm text-error">{conn.last_error}</p>
-                    )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-outline-variant">
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={() => handleTest(conn)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-outline-variant text-label-sm hover:bg-surface-container-low disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-outline-variant text-label-sm hover:bg-surface-container-low disabled:opacity-50"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      Test
+                      Test Connection
                     </button>
-                    {DEPLOY_CODES.has(conn.provider_code) && (
+                    {SYNC_SUPPORTED_CODES.has(conn.provider_code) && (
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => handleSync(conn)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-outline-variant text-label-sm hover:bg-surface-container-low disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-outline-variant text-label-sm hover:bg-surface-container-low disabled:opacity-50"
                       >
-                        <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
                         Sync Now
                       </button>
                     )}
@@ -600,9 +440,9 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
                         type="button"
                         disabled={isBusy}
                         onClick={() => handleBrowseGrafana(conn)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-outline-variant text-label-sm text-secondary hover:bg-surface-container-low disabled:opacity-50"
+                        className="px-2.5 py-1 rounded border border-outline-variant text-label-sm text-secondary hover:bg-surface-container-low disabled:opacity-50"
                       >
-                        Browse Dashboards
+                        Dashboards
                       </button>
                     )}
                     {conn.provider_code === 'opentelemetry' && (
@@ -611,7 +451,7 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleRotateToken(conn)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-outline-variant text-label-sm hover:bg-surface-container-low disabled:opacity-50"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-outline-variant text-label-sm hover:bg-surface-container-low disabled:opacity-50"
                         >
                           <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                           Rotate Token
@@ -621,7 +461,7 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleRevokeToken(conn)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-outline-variant text-label-sm text-warning hover:bg-surface-container-low disabled:opacity-50"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-outline-variant text-label-sm text-warning hover:bg-surface-container-low disabled:opacity-50"
                           >
                             <Unplug className="w-3.5 h-3.5" aria-hidden="true" />
                             Revoke
@@ -632,77 +472,245 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => handleDelete(conn)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-outline-variant text-label-sm text-error hover:bg-error-container disabled:opacity-50"
+                      onClick={() => openWizardForEdit(conn)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-outline-variant text-label-sm hover:bg-surface-container-low disabled:opacity-50"
+                    >
+                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setDisconnectTarget(conn)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-outline-variant text-label-sm text-error hover:bg-error-container/50 disabled:opacity-50 ml-auto"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      Remove
+                      Disconnect
                     </button>
                   </div>
                 </div>
               );
             })}
           </div>
+        </section>
+      )}
+
+      {/* Searchable, Categorized Service Selection */}
+      <section className="flex flex-col gap-gutter-md">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-gutter-md">
+          <div>
+            <h2 className="font-headline text-title-md text-on-surface">
+              Connect a Service
+            </h2>
+            <p className="text-body-sm text-on-surface-variant">
+              Pick a provider to launch a guided, read-only setup wizard with official documentation links.
+            </p>
+          </div>
+          <label className="relative w-full lg:w-72">
+            <Search
+              className="w-4 h-4 text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              aria-label="Search monitoring providers"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search providers or metrics..."
+              className="w-full pl-9 pr-3 py-2 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-sm"
+            />
+          </label>
+        </div>
+
+        {/* Category Filter Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => setActiveGroup('all')}
+            className={`px-3 py-1.5 rounded-full font-label text-label-sm whitespace-nowrap transition-colors ${
+              activeGroup === 'all'
+                ? 'bg-primary text-on-primary'
+                : 'bg-surface-container-lowest border border-outline-variant text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            All ({capabilities.providers.length})
+          </button>
+          {groups.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => setActiveGroup(g.id)}
+              className={`px-3 py-1.5 rounded-full font-label text-label-sm whitespace-nowrap transition-colors ${
+                activeGroup === g.id
+                  ? 'bg-primary text-on-primary'
+                  : 'bg-surface-container-lowest border border-outline-variant text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              {g.label}
+            </button>
+          ))}
+        </div>
+
+        {filteredGroups.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-outline-variant p-gutter-xl text-center text-body-sm text-on-surface-variant">
+            No providers match &ldquo;{search}&rdquo;.
+          </div>
+        ) : (
+          <div className="flex flex-col gap-gutter-lg">
+            {filteredGroups.map((group) => (
+              <div key={group.id} className="flex flex-col gap-gutter-sm">
+                <h3 className="font-title text-title-sm text-on-surface">{group.label}</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-md">
+                  {group.providers.map((p) => {
+                    const existingList = connectionsByProvider.get(p.provider_code) ?? [];
+                    const anyConnected = existingList.some((c) => c.status === 'connected');
+                    const anyPending = existingList.some(
+                      (c) => c.status === 'pending_verification' || c.status === 'configured' || c.status === 'pending_phase'
+                    );
+                    const statusBadge = anyConnected
+                      ? STATUS_BADGE.connected
+                      : anyPending
+                        ? STATUS_BADGE.pending_verification
+                        : existingList.length > 0
+                          ? STATUS_BADGE.error
+                          : null;
+
+                    return (
+                      <div
+                        key={p.provider_code}
+                        className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-lg flex flex-col justify-between gap-gutter-md hover:border-secondary/60 transition-colors"
+                      >
+                        <div className="flex flex-col gap-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <ProviderIcon code={p.provider_code} />
+                              <div className="min-w-0">
+                                <h4 className="font-label text-label-lg text-on-surface truncate">
+                                  {p.name}
+                                </h4>
+                                {statusBadge && (
+                                  <span className={`inline-block px-2 py-0.5 rounded text-label-sm mt-0.5 ${statusBadge.cls}`}>
+                                    {statusBadge.label}
+                                    {existingList.length > 1 ? ` (${existingList.length})` : ''}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <p className="text-body-sm text-on-surface-variant">
+                            {p.short_description || p.wizard?.short_description || p.notes}
+                          </p>
+                          <div className="flex flex-wrap gap-1">
+                            {p.available_metrics.slice(0, 4).map((m) => (
+                              <span
+                                key={m}
+                                className="px-2 py-0.5 rounded bg-surface-container-low text-label-sm text-on-surface-variant"
+                              >
+                                {m.replace(/_/g, ' ')}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-outline-variant">
+                          <span className="text-label-sm text-on-surface-variant truncate">
+                            {p.wizard?.supports_discovery ? 'Auto-discovery' : p.wizard?.supports_live_verification === false ? 'Setup required' : 'Manual endpoint'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openWizardForCreate(p)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-primary text-on-primary font-label text-label-sm hover:bg-primary-container shrink-0"
+                          >
+                            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                            {existingList.length > 0 ? 'Add Another' : 'Connect'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
         )}
       </section>
 
-      {/* 15-Provider Capability Matrix */}
-      <section className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md">
-        <div>
-          <h2 className="font-headline text-title-md text-on-surface">
-            Supported Provider Capability Matrix ({capabilities.providers.length})
-          </h2>
-          <p className="text-body-sm text-on-surface-variant">
-            Exact API metrics, limitations, and auth scopes per provider.
-          </p>
+      {/* Compact Security & OTLP Summary */}
+      <details className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-md">
+        <summary className="cursor-pointer font-label text-label-md text-on-surface inline-flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-secondary" aria-hidden="true" />
+          Security, Proxy &amp; OTLP Protocol Guarantees
+        </summary>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-md pt-gutter-md text-body-sm">
+          <ul className="text-on-surface-variant flex flex-col gap-1 list-disc pl-5">
+            <li><strong>Grafana proxy:</strong> {capabilities.security.grafana_access_mode} — tokens never reach the browser.</li>
+            <li><strong>Rate limiter:</strong> {capabilities.security.rate_limiter} (shared across workers).</li>
+            <li><strong>SSRF guard:</strong> HTTPS enforced, DNS resolved &amp; checked, private/metadata/redirect hops blocked.</li>
+            <li>{capabilities.security.secret_storage_note}</li>
+          </ul>
+          <ul className="flex flex-col gap-1.5">
+            {(
+              [
+                ['OTLP/HTTP JSON', capabilities.otlp_protocols.otlp_http_json],
+                ['OTLP/HTTP Protobuf', capabilities.otlp_protocols.otlp_http_protobuf],
+                ['OTLP/gRPC', capabilities.otlp_protocols.otlp_grpc],
+              ] as const
+            ).map(([label, info]) => (
+              <li key={label} className="flex items-center justify-between gap-2 border-b border-outline-variant pb-1 last:border-none">
+                <span className="font-label text-label-sm">{label}</span>
+                <span className={`px-2 py-0.5 rounded text-label-sm ${info.supported ? 'bg-success-container text-on-success-container' : 'bg-surface-container-high text-on-surface-variant'}`}>
+                  {info.supported ? 'Supported' : 'Not enabled'}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
+      </details>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[680px]">
-            <thead>
-              <tr className="border-b border-outline-variant text-label-sm text-on-surface-variant">
-                <th className="py-2 pr-3">Provider</th>
-                <th className="py-2 pr-3">Available Metrics</th>
-                <th className="py-2 pr-3">Unavailable / Limits</th>
-                <th className="py-2 pr-3">Rate Limit</th>
-                <th className="py-2">Docs</th>
-              </tr>
-            </thead>
-            <tbody className="text-body-sm">
-              {capabilities.providers.map((p) => (
-                <tr key={p.provider_code} className="border-b border-outline-variant last:border-none align-top">
-                  <td className="py-2.5 pr-3">
-                    <div className="font-label text-label-md text-on-surface">{p.name}</div>
-                    <div className="text-label-sm text-on-surface-variant">{p.category}</div>
-                  </td>
-                  <td className="py-2.5 pr-3 text-label-sm text-on-surface">
-                    {p.available_metrics.join(', ')}
-                  </td>
-                  <td className="py-2.5 pr-3 text-label-sm text-on-surface-variant">
-                    <div>{p.unavailable_metrics.join(', ')}</div>
-                    <div className="mt-0.5">{p.notes}</div>
-                  </td>
-                  <td className="py-2.5 pr-3 text-label-sm text-on-surface-variant">
-                    {p.rate_limit}
-                  </td>
-                  <td className="py-2.5">
-                    <a
-                      href={p.docs_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-label-sm text-secondary hover:underline"
-                    >
-                      Docs
-                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                    </a>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      {/* 3-Step Guided Connection Wizard */}
+      <ConnectionWizardModal
+        key={`${wizardProvider?.provider_code ?? 'none'}-${editingConn?.id ?? 'new'}`}
+        isOpen={wizardProvider !== null}
+        projectId={projectId}
+        provider={wizardProvider}
+        editingConnection={editingConn}
+        onClose={() => {
+          setWizardProvider(null);
+          setEditingConn(null);
+        }}
+        onSaved={handleWizardSaved}
+      />
+
+      {/* Disconnect Confirmation Modal */}
+      <Modal
+        isOpen={disconnectTarget !== null}
+        title="Disconnect Service"
+        subtitle="Remove this monitoring connection and its encrypted credentials."
+        maxWidthClass="max-w-md"
+        onClose={() => setDisconnectTarget(null)}
+        footer={
+          <div className="flex items-center justify-end gap-2 w-full">
+            <button
+              type="button"
+              onClick={() => setDisconnectTarget(null)}
+              className="px-3 py-1.5 rounded border border-outline-variant text-label-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={confirmDisconnect}
+              className="px-3 py-1.5 rounded bg-error text-on-error font-label text-label-sm"
+            >
+              Confirm Disconnect
+            </button>
+          </div>
+        }
+      >
+        <p className="text-body-sm text-on-surface">
+          Are you sure you want to disconnect <strong>{disconnectTarget?.display_name}</strong> ({disconnectTarget?.provider_name})? Previously synced telemetry linked to this connection will also be removed.
+        </p>
+      </Modal>
     </div>
   );
 };
-

@@ -1,11 +1,50 @@
 export type MonitoringEnvironment = 'prod' | 'staging' | 'dev';
 export type MonitoringTimeRange = '1h' | '24h' | '7d' | '30d' | '90d';
 
+export interface MonitoringProviderGroup {
+  id: string;
+  label: string;
+  description: string;
+  order: number;
+}
+
+export interface MonitoringFieldSchema {
+  key: string;
+  label: string;
+  target: string; // display_name | environment | base_url | external_org | external_project_id | service_name | credentials.<key>
+  type: 'text' | 'password' | 'url' | 'select' | 'region_select' | 'resource_picker' | string;
+  required: boolean;
+  placeholder: string;
+  help_text: string;
+  default?: string;
+  options?: Array<{ value: string; label: string }>;
+  discover_kind?: string;
+  optional_toggle?: boolean;
+}
+
+export interface MonitoringProviderWizardSchema {
+  group_id: string;
+  short_description: string;
+  token_create_url: string | null;
+  token_button_label: string | null;
+  setup_guide_url: string | null;
+  setup_steps: string[];
+  security_warning: string;
+  supports_discovery: boolean;
+  supports_live_verification: boolean;
+  requires_credentials: boolean;
+  integration_note?: string;
+  fields: MonitoringFieldSchema[];
+}
+
 export interface MonitoringProviderCapability {
   provider_code: string;
   name: string;
   category: string;
-  phase: number;
+  phase?: number;
+  group_id?: string;
+  group_label?: string;
+  short_description?: string;
   requires_base_url: boolean;
   auth_method: string;
   required_permissions: string[];
@@ -14,6 +53,7 @@ export interface MonitoringProviderCapability {
   unavailable_metrics: string[];
   docs_url: string;
   notes: string;
+  wizard?: MonitoringProviderWizardSchema;
 }
 
 export interface OtlpProtocolSupport {
@@ -24,6 +64,7 @@ export interface OtlpProtocolSupport {
 }
 
 export interface MonitoringCapabilitiesPayload {
+  groups?: MonitoringProviderGroup[];
   providers: MonitoringProviderCapability[];
   otlp_protocols: {
     otlp_http_json: OtlpProtocolSupport;
@@ -144,11 +185,51 @@ export interface MonitoringConnectionCreatePayload {
   poll_interval_minutes?: number;
   credentials?: Record<string, string>;
   enabled?: boolean;
+  verify_on_save?: boolean;
+  save_as_pending?: boolean;
+}
+
+export interface MonitoringConnectionUpdatePayload {
+  display_name?: string;
+  environment?: MonitoringEnvironment;
+  base_url?: string | null;
+  external_org?: string | null;
+  external_project_id?: string | null;
+  service_name?: string | null;
+  poll_interval_minutes?: number;
+  credentials?: Record<string, string>;
+  enabled?: boolean;
+  verify_on_save?: boolean;
+}
+
+export interface MonitoringDiscoveredResourceOption {
+  value: string;
+  label: string;
+  meta?: string | null;
+  environments?: string[];
+}
+
+export interface MonitoringDiscoverResponse {
+  ok: boolean;
+  error_code: string;
+  account_label: string | null;
+  resources: Record<string, MonitoringDiscoveredResourceOption[]>;
+  message: string;
+}
+
+export interface MonitoringVerifyResponse {
+  ok: boolean;
+  status: string;
+  error_code: string;
+  message: string;
+  details: Record<string, unknown>;
+  checked_at?: string | null;
 }
 
 export interface MonitoringConnectionTestResult {
   ok: boolean;
   status: string;
+  error_code?: string;
   message: string;
   checked_at?: string | null;
 }

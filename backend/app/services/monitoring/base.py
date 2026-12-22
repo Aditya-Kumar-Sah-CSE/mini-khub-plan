@@ -26,8 +26,10 @@ def hash_ingest_token(raw_token: str) -> str:
 @dataclass
 class ConnectionTestResult:
     ok: bool
-    status: str  # "connected" | "not_configured" | "error" | "pending_phase"
+    status: str  # "connected" | "pending_verification" | "not_configured" | "error" | "pending_phase"
     message: str
+    error_code: str = "success"  # success | auth_failed | missing_permissions | resource_not_found | network_error | rate_limited | ssrf_blocked | validation_error | unsupported_capability | not_configured | pending_setup
+    details: dict[str, Any] = field(default_factory=dict)
     capabilities: dict[str, Any] = field(default_factory=dict)
 
 

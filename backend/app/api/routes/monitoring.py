@@ -30,6 +30,8 @@ from app.models.task import Task, TaskPriority, TaskStatus
 from app.schemas.monitoring import (
     MonitoringConnectionCreate,
     MonitoringConnectionUpdate,
+    MonitoringDiscoverPayload,
+    MonitoringVerifyPayload,
 )
 from app.services.buildflow import get_project_or_404, log_activity
 from app.services.monitoring.base import (
@@ -47,6 +49,7 @@ from app.services.monitoring.deploy_adapters import (
     DEPLOY_PROVIDER_CODES,
     register_phase2_adapters,
 )
+from app.services.monitoring.discovery import discover_provider_resources
 from app.services.monitoring.lgtm_adapters import (
     LGTM_PROVIDER_CODES,
     GrafanaAdapter,
@@ -60,6 +63,10 @@ from app.services.monitoring.otel_ingest import (
     ingest_otlp_traces,
 )
 from app.services.monitoring.posthog_adapter import register_phase6_adapters
+from app.services.monitoring.provider_schemas import (
+    PROVIDER_GROUPS,
+    validate_provider_payload,
+)
 from app.services.monitoring.sentry_adapter import register_phase3_adapters
 from app.services.monitoring.ssrf import (
     SSRFBlockedError,
@@ -144,11 +151,33 @@ def _get_project_connection_or_404(
     return conn
 
 
+def _infer_error_code(ok: bool, status_str: str, message: str) -> str:
+    if ok:
+        return "pending_setup" if status_str in ("pending_phase", "pending_verification") else "success"
+    low = (message or "").lower()
+    if "401" in low or "unauthorized" in low or "authentication" in low:
+        return "auth_failed"
+    if "403" in low or "permission" in low or "forbidden" in low:
+        return "missing_permissions"
+    if "404" in low or "not found" in low:
+        return "resource_not_found"
+    if "429" in low or "rate limit" in low:
+        return "rate_limited"
+    if "ssrf" in low or "blocked" in low or "https://" in low or "userinfo" in low:
+        return "ssrf_blocked"
+    if "not configured" in low or "required" in low or "must be" in low or "slug" in low or "owner/repo" in low:
+        return "validation_error"
+    if "timed out" in low or "connection error" in low:
+        return "network_error"
+    return "network_error" if status_str == "error" else "not_configured"
+
+
 @router.get("/monitoring/capabilities")
 def get_monitoring_capabilities(db: Session = Depends(get_db)):
     seed_infrastructure(db)
     db.commit()
     return {
+        "groups": PROVIDER_GROUPS,
         "providers": PROVIDER_CAPABILITIES,
         "otlp_protocols": get_otlp_protocol_matrix(),
         "retention_policy": {
@@ -179,6 +208,151 @@ def list_monitoring_connections(project_id: int, db: Session = Depends(get_db)):
     return {"items": [_serialize_connection(c) for c in rows], "total": len(rows)}
 
 
+@router.post("/projects/{project_id}/monitoring/discover")
+def discover_monitoring_resources(
+    project_id: int,
+    payload: MonitoringDiscoverPayload,
+    db: Session = Depends(get_db),
+):
+    shared_monitoring_limiter.check(db, f"mon_discover:{project_id}", max_requests=25)
+    project = get_project_or_404(db, project_id)
+    code = payload.provider_code.strip().lower()
+    if code not in CAPABILITY_BY_CODE:
+        raise HTTPException(status_code=400, detail=f"Unsupported monitoring provider: {code}")
+
+    creds: dict[str, Any] = dict(payload.credentials or {})
+    base_url = payload.base_url
+    external_org = payload.external_org
+    if payload.connection_id is not None:
+        existing = _get_project_connection_or_404(db, project.id, payload.connection_id)
+        if not base_url:
+            base_url = existing.base_url
+        if not external_org:
+            external_org = existing.external_org
+        if not creds and existing.encrypted_credentials:
+            try:
+                creds = decrypt_credentials(existing.encrypted_credentials)
+            except ValueError as exc:
+                return {
+                    "ok": False,
+                    "error_code": "auth_failed",
+                    "account_label": None,
+                    "resources": {},
+                    "message": str(exc),
+                }
+
+    return discover_provider_resources(
+        code,
+        base_url=base_url,
+        external_org=external_org,
+        credentials=creds,
+    )
+
+
+@router.post("/projects/{project_id}/monitoring/verify")
+def verify_monitoring_connection(
+    project_id: int,
+    payload: MonitoringVerifyPayload,
+    db: Session = Depends(get_db),
+):
+    shared_monitoring_limiter.check(db, f"mon_verify:{project_id}", max_requests=25)
+    project = get_project_or_404(db, project_id)
+    code = payload.provider_code.strip().lower()
+    cap = CAPABILITY_BY_CODE.get(code)
+    if cap is None:
+        raise HTTPException(status_code=400, detail=f"Unsupported monitoring provider: {code}")
+
+    creds: dict[str, Any] = dict(payload.credentials or {})
+    base_url = (payload.base_url or "").strip() or None
+    external_org = (payload.external_org or "").strip() or None
+    external_project_id = (payload.external_project_id or "").strip() or None
+    service_name = (payload.service_name or "").strip() or None
+    has_existing_creds = False
+
+    if payload.connection_id is not None:
+        existing = _get_project_connection_or_404(db, project.id, payload.connection_id)
+        base_url = base_url or existing.base_url
+        external_org = external_org or existing.external_org
+        external_project_id = external_project_id or existing.external_project_id
+        service_name = service_name or existing.service_name
+        if not creds and existing.encrypted_credentials:
+            try:
+                creds = decrypt_credentials(existing.encrypted_credentials)
+                has_existing_creds = True
+            except ValueError as exc:
+                return {
+                    "ok": False,
+                    "status": "error",
+                    "error_code": "auth_failed",
+                    "message": str(exc),
+                    "details": {},
+                }
+
+    if code == "opentelemetry":
+        return {
+            "ok": True,
+            "status": "connected",
+            "error_code": "success",
+            "message": "Ready to create OpenTelemetry connection and generate a SHA-256 hashed OTLP/HTTP JSON ingest token.",
+            "details": {"protocol": "otlp/http+json"},
+        }
+
+    valid, val_err = validate_provider_payload(
+        code,
+        display_name=payload.display_name,
+        base_url=base_url,
+        external_org=external_org,
+        external_project_id=external_project_id,
+        credentials=creds,
+        has_existing_credentials=has_existing_creds,
+    )
+    if not valid:
+        return {
+            "ok": False,
+            "status": "not_configured",
+            "error_code": "validation_error",
+            "message": val_err or "Missing required configuration fields.",
+            "details": {},
+        }
+
+    if base_url:
+        try:
+            validate_monitoring_url(base_url)
+        except SSRFBlockedError as exc:
+            return {
+                "ok": False,
+                "status": "error",
+                "error_code": "ssrf_blocked",
+                "message": f"URL rejected by SSRF guard: {exc}",
+                "details": {},
+            }
+
+    transient = ProjectMonitoringConnection(
+        project_id=project.id,
+        provider_code=code,
+        environment=payload.environment,
+        display_name=payload.display_name.strip(),
+        base_url=base_url,
+        external_org=external_org,
+        external_project_id=external_project_id,
+        service_name=service_name,
+        credentials_configured=bool(creds) or has_existing_creds,
+    )
+    adapter = get_adapter(code)
+    result = adapter.test_connection(transient, creds)
+    err_code = result.error_code
+    if err_code == "success" and (not result.ok or result.status != "connected"):
+        err_code = _infer_error_code(result.ok, result.status, result.message)
+    return {
+        "ok": result.ok,
+        "status": "pending_verification" if result.status == "pending_phase" else result.status,
+        "error_code": err_code,
+        "message": result.message,
+        "details": result.details or {},
+        "checked_at": to_iso_utc(utcnow_naive()),
+    }
+
+
 @router.post(
     "/projects/{project_id}/monitoring/connections",
     status_code=status.HTTP_201_CREATED,
@@ -197,17 +371,16 @@ def create_monitoring_connection(
     if cap is None:
         raise HTTPException(status_code=400, detail=f"Unsupported monitoring provider: {code}")
 
-    if payload.base_url:
+    base_url = payload.base_url.strip() if payload.base_url else None
+    external_org = (payload.external_org or "").strip() or None
+    external_project_id = (payload.external_project_id or "").strip() or None
+    service_name = (payload.service_name or "").strip() or None
+
+    if base_url:
         try:
-            validate_monitoring_url(payload.base_url)
+            validate_monitoring_url(base_url)
         except SSRFBlockedError as exc:
             raise HTTPException(status_code=400, detail=f"Invalid base_url (SSRF blocked): {exc}")
-
-    provider = (
-        db.query(InfrastructureProviderCatalog)
-        .filter(InfrastructureProviderCatalog.code == code)
-        .first()
-    )
 
     now = utcnow_naive()
     raw_ingest_token: str | None = None
@@ -216,11 +389,72 @@ def create_monitoring_connection(
     if code == "opentelemetry":
         raw_ingest_token, ingest_hash, ingest_prefix = generate_ingest_token()
 
-    enc_creds: str | None = None
-    creds_ok = False
-    if payload.credentials:
-        enc_creds = encrypt_credentials(payload.credentials)
-        creds_ok = True
+    creds_dict: dict[str, str] = {
+        k: v.strip()
+        for k, v in (payload.credentials or {}).items()
+        if isinstance(v, str) and v.strip()
+    }
+    enc_creds: str | None = encrypt_credentials(creds_dict) if creds_dict else None
+    creds_ok = bool(creds_dict)
+
+    initial_status: str
+    last_sync_at = None
+    last_error = None
+
+    if code == "opentelemetry":
+        initial_status = "connected"
+    elif payload.verify_on_save:
+        valid, val_err = validate_provider_payload(
+            code,
+            display_name=payload.display_name,
+            base_url=base_url,
+            external_org=external_org,
+            external_project_id=external_project_id,
+            credentials=creds_dict,
+        )
+        if not valid:
+            if not payload.save_as_pending:
+                raise HTTPException(status_code=400, detail=val_err or "Invalid provider configuration.")
+            initial_status = "pending_verification"
+            last_error = val_err
+        else:
+            transient = ProjectMonitoringConnection(
+                project_id=project.id,
+                provider_code=code,
+                environment=payload.environment,
+                display_name=payload.display_name.strip(),
+                base_url=base_url,
+                external_org=external_org,
+                external_project_id=external_project_id,
+                service_name=service_name,
+                credentials_configured=creds_ok,
+            )
+            test_res = get_adapter(code).test_connection(transient, creds_dict)
+            if test_res.ok and test_res.status == "connected":
+                initial_status = "connected"
+                last_sync_at = now
+            elif test_res.ok and test_res.status == "pending_phase":
+                initial_status = "pending_verification"
+                last_error = test_res.message
+            elif payload.save_as_pending:
+                initial_status = "pending_verification"
+                last_error = test_res.message
+            else:
+                raise HTTPException(status_code=400, detail=test_res.message)
+    elif payload.save_as_pending:
+        initial_status = "pending_verification"
+    else:
+        initial_status = (
+            "not_configured"
+            if not creds_ok
+            else ("configured" if code in PHASE_READY_CODES else "pending_phase")
+        )
+
+    provider = (
+        db.query(InfrastructureProviderCatalog)
+        .filter(InfrastructureProviderCatalog.code == code)
+        .first()
+    )
 
     conn = ProjectMonitoringConnection(
         project_id=project.id,
@@ -228,20 +462,18 @@ def create_monitoring_connection(
         provider_code=code,
         environment=payload.environment,
         display_name=payload.display_name.strip(),
-        base_url=payload.base_url.strip() if payload.base_url else None,
-        external_org=(payload.external_org or "").strip() or None,
-        external_project_id=(payload.external_project_id or "").strip() or None,
-        service_name=(payload.service_name or "").strip() or None,
+        base_url=base_url,
+        external_org=external_org,
+        external_project_id=external_project_id,
+        service_name=service_name,
         encrypted_credentials=enc_creds,
         credentials_configured=creds_ok,
         credentials_updated_at=now if creds_ok else None,
         ingest_token_hash=ingest_hash,
         ingest_token_prefix=ingest_prefix,
-        status=(
-            "connected"
-            if code == "opentelemetry"
-            else ("not_configured" if not creds_ok else ("configured" if code in PHASE_READY_CODES else "pending_phase"))
-        ),
+        status=initial_status,
+        last_sync_at=last_sync_at,
+        last_error=last_error,
         poll_interval_minutes=payload.poll_interval_minutes,
         capabilities_json=cap,
         enabled=payload.enabled,
@@ -253,7 +485,7 @@ def create_monitoring_connection(
         project_id=project.id,
         event_type="monitoring",
         title=f"Added monitoring connection: {conn.display_name}",
-        description=f"Provider: {cap['name']} ({conn.environment})",
+        description=f"Provider: {cap['name']} ({conn.environment}, status: {initial_status})",
         entity_type="monitoring_connection",
         entity_id=conn.id,
     )
@@ -275,6 +507,7 @@ def update_monitoring_connection(
 ):
     conn = _get_project_connection_or_404(db, project_id, conn_id)
     data = payload.model_dump(exclude_unset=True)
+    verify_on_save = bool(data.pop("verify_on_save", False))
 
     if "base_url" in data and data["base_url"]:
         try:
@@ -282,14 +515,43 @@ def update_monitoring_connection(
         except SSRFBlockedError as exc:
             raise HTTPException(status_code=400, detail=f"Invalid base_url (SSRF blocked): {exc}")
 
-    creds = data.pop("credentials", None)
-    for k, v in data.items():
-        setattr(conn, k, v.strip() if isinstance(v, str) else v)
+    creds_raw = data.pop("credentials", None)
+    clean_creds: dict[str, str] = {}
+    if isinstance(creds_raw, dict):
+        clean_creds = {k: v.strip() for k, v in creds_raw.items() if isinstance(v, str) and v.strip()}
 
-    if creds:
-        conn.encrypted_credentials = encrypt_credentials(creds)
+    for k, v in data.items():
+        if isinstance(v, str):
+            stripped = v.strip()
+            setattr(conn, k, stripped if (stripped or k == "display_name") else None)
+        else:
+            setattr(conn, k, v)
+
+    if clean_creds:
+        conn.encrypted_credentials = encrypt_credentials(clean_creds)
         conn.credentials_configured = True
         conn.credentials_updated_at = utcnow_naive()
+
+    if verify_on_save and conn.provider_code != "opentelemetry":
+        effective_creds: dict[str, Any] = {}
+        if clean_creds:
+            effective_creds = clean_creds
+        elif conn.encrypted_credentials:
+            try:
+                effective_creds = decrypt_credentials(conn.encrypted_credentials)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+        test_res = get_adapter(conn.provider_code).test_connection(conn, effective_creds)
+        if test_res.ok and test_res.status == "connected":
+            conn.status = "connected"
+            conn.last_sync_at = utcnow_naive()
+            conn.last_error = None
+        elif test_res.ok and test_res.status == "pending_phase":
+            conn.status = "pending_verification"
+            conn.last_error = test_res.message
+        else:
+            db.rollback()
+            raise HTTPException(status_code=400, detail=test_res.message)
 
     db.commit()
     db.refresh(conn)
@@ -367,14 +629,19 @@ def test_monitoring_connection(
     adapter = get_adapter(conn.provider_code)
     result = adapter.test_connection(conn, creds)
     conn.status = result.status
-    conn.last_sync_at = utcnow_naive()
+    if result.ok:
+        conn.last_sync_at = utcnow_naive()
     conn.last_error = None if result.ok else result.message
     db.commit()
+    err_code = result.error_code
+    if err_code == "success" and (not result.ok or result.status != "connected"):
+        err_code = _infer_error_code(result.ok, result.status, result.message)
     return {
         "ok": result.ok,
         "status": result.status,
+        "error_code": err_code,
         "message": result.message,
-        "checked_at": to_iso_utc(conn.last_sync_at),
+        "checked_at": to_iso_utc(utcnow_naive()),
     }
 
 

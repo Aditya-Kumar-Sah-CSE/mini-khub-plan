@@ -41,12 +41,15 @@ import type {
   MonitoringConnection,
   MonitoringConnectionCreatePayload,
   MonitoringConnectionTestResult,
+  MonitoringConnectionUpdatePayload,
   MonitoringDeploymentsResponse,
+  MonitoringDiscoverResponse,
   MonitoringIncidentsResponse,
   MonitoringLogsResponse,
   MonitoringOverviewPayload,
   MonitoringSyncResult,
   MonitoringTracesResponse,
+  MonitoringVerifyResponse,
   PrometheusQueryResponse,
 } from '../types/monitoring';
 import type { Task, TaskListResponse, TaskPriority, TaskStatus } from '../types/task';
@@ -1146,12 +1149,54 @@ export const apiClient = {
   updateMonitoringConnection(
     projectId: number,
     connId: number,
-    payload: Partial<MonitoringConnectionCreatePayload>
+    payload: MonitoringConnectionUpdatePayload
   ): Promise<MonitoringConnection> {
     return requestJson<MonitoringConnection>(
       `/projects/${projectId}/monitoring/connections/${connId}`,
       {
         method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  discoverMonitoringResources(
+    projectId: number,
+    payload: {
+      provider_code: string;
+      connection_id?: number;
+      base_url?: string | null;
+      external_org?: string | null;
+      credentials?: Record<string, string>;
+    }
+  ): Promise<MonitoringDiscoverResponse> {
+    return requestJson<MonitoringDiscoverResponse>(
+      `/projects/${projectId}/monitoring/discover`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  verifyMonitoringConnection(
+    projectId: number,
+    payload: {
+      provider_code: string;
+      connection_id?: number;
+      environment: string;
+      display_name: string;
+      base_url?: string | null;
+      external_org?: string | null;
+      external_project_id?: string | null;
+      service_name?: string | null;
+      credentials?: Record<string, string>;
+    }
+  ): Promise<MonitoringVerifyResponse> {
+    return requestJson<MonitoringVerifyResponse>(
+      `/projects/${projectId}/monitoring/verify`,
+      {
+        method: 'POST',
         body: JSON.stringify(payload),
       }
     );
