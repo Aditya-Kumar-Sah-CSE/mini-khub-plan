@@ -395,7 +395,7 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
                 >
                   {capabilities.providers.map((p) => (
                     <option key={p.provider_code} value={p.provider_code}>
-                      {p.name} (Phase {p.phase})
+                      {p.name}
                     </option>
                   ))}
                 </select>
@@ -653,16 +653,15 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
             Supported Provider Capability Matrix ({capabilities.providers.length})
           </h2>
           <p className="text-body-sm text-on-surface-variant">
-            Exact API metrics, unavailable limitations, auth scopes, and rollout phase per provider.
+            Exact API metrics, limitations, and auth scopes per provider.
           </p>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[780px]">
+          <table className="w-full text-left border-collapse min-w-[680px]">
             <thead>
               <tr className="border-b border-outline-variant text-label-sm text-on-surface-variant">
                 <th className="py-2 pr-3">Provider</th>
-                <th className="py-2 pr-3">Phase</th>
                 <th className="py-2 pr-3">Available Metrics</th>
                 <th className="py-2 pr-3">Unavailable / Limits</th>
                 <th className="py-2 pr-3">Rate Limit</th>
@@ -675,11 +674,6 @@ export const MonitoringIntegrationsTab: React.FC<MonitoringIntegrationsTabProps>
                   <td className="py-2.5 pr-3">
                     <div className="font-label text-label-md text-on-surface">{p.name}</div>
                     <div className="text-label-sm text-on-surface-variant">{p.category}</div>
-                  </td>
-                  <td className="py-2.5 pr-3 whitespace-nowrap">
-                    <span className="px-2 py-0.5 rounded bg-surface-container-high text-label-sm">
-                      Phase {p.phase}
-                    </span>
                   </td>
                   <td className="py-2.5 pr-3 text-label-sm text-on-surface">
                     {p.available_metrics.join(', ')}

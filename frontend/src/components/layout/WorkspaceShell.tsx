@@ -182,9 +182,9 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     });
 
   return (
-    <div className="min-h-screen flex bg-surface text-on-surface relative">
-      {/* Persistent Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 bg-surface-container-lowest border-r border-outline-variant min-h-screen justify-between sticky top-0 h-screen">
+    <div className="h-screen overflow-hidden print:h-auto print:overflow-visible flex bg-surface text-on-surface relative">
+      {/* Persistent Fixed Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 print:hidden bg-surface-container-lowest border-r border-outline-variant h-screen overflow-y-auto justify-between">
         <div>
           <div className="h-14 px-gutter-lg flex items-center justify-between border-b border-outline-variant">
             <Link to="/" className="flex items-center gap-gutter-sm">
@@ -295,10 +295,10 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         </div>
       )}
 
-      {/* Main Column */}
-      <div className="flex-1 flex flex-col min-w-0 pb-20 md:pb-0">
+      {/* Main Column: Fixed Header + Independently Scrollable Center */}
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-screen overflow-hidden print:h-auto print:overflow-visible">
         {/* Top Header */}
-        <header className="h-14 bg-surface-container-lowest border-b border-outline-variant px-gutter-lg lg:px-gutter-xl flex items-center justify-between gap-gutter-md sticky top-0 z-20">
+        <header className="h-14 shrink-0 print:hidden bg-surface-container-lowest border-b border-outline-variant px-gutter-lg lg:px-gutter-xl flex items-center justify-between gap-gutter-md z-20">
           <div className="flex items-center gap-gutter-md flex-1 max-w-md min-w-0">
             <button
               type="button"
@@ -396,10 +396,12 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           </div>
         </header>
 
-        {/* Main Workspace */}
-        <main className="flex-1 p-gutter-lg lg:p-section max-w-[1440px] w-full mx-auto flex flex-col gap-gutter-xl">
-          {children}
-        </main>
+        {/* Independently Scrollable Center Workspace */}
+        <div className="flex-1 min-h-0 overflow-y-auto print:overflow-visible pb-20 md:pb-0">
+          <main className="p-gutter-lg lg:p-section max-w-[1440px] w-full mx-auto flex flex-col gap-gutter-xl">
+            {children}
+          </main>
+        </div>
       </div>
 
       {/* Mobile Fixed Bottom Navigation Bar (<768px) */}

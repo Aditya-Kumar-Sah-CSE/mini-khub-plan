@@ -62,7 +62,7 @@ class MonitoringAdapter(ABC):
         return AdapterSyncResult(
             status="pending_phase",
             message=f"Live sync adapter for {self.provider_code} is scheduled in a subsequent phase.",
-            unavailable_reasons=["Adapter not enabled in Phase 1"],
+            unavailable_reasons=["Live polling adapter requires additional setup"],
         )
 
     def sync_to_db(
@@ -116,7 +116,7 @@ class PhasePendingAdapter(MonitoringAdapter):
             return ConnectionTestResult(
                 ok=True,
                 status="connected",
-                message="OTLP push ingest token is active. Live ingest receiver activates in Phase 4.",
+                message="OTLP push ingest token is active and ready for OTLP/HTTP JSON ingestion.",
                 capabilities=cap,
             )
 
@@ -128,13 +128,12 @@ class PhasePendingAdapter(MonitoringAdapter):
                 capabilities=cap,
             )
 
-        phase_num = cap.get("phase", "next")
         return ConnectionTestResult(
             ok=True,
             status="pending_phase",
             message=(
                 f"Configuration & encrypted credentials validated (SSRF checks passed). "
-                f"Live API polling for {cap.get('name', self.provider_code)} is scheduled in Phase {phase_num}."
+                f"Live API polling for {cap.get('name', self.provider_code)} requires additional SDK or credential setup."
             ),
             capabilities=cap,
         )

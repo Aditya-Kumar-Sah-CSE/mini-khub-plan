@@ -74,7 +74,7 @@ export const MonitoringOverviewShell: React.FC<MonitoringOverviewShellProps> = (
       label: 'Uptime',
       value: formatMetric(overview.metrics.uptime_pct, '%'),
       metric: overview.metrics.uptime_pct,
-      hint: 'Uptime Kuma (Phase 7)',
+      hint: 'Uptime Kuma',
       icon: ShieldCheck,
     },
     {
@@ -83,28 +83,28 @@ export const MonitoringOverviewShell: React.FC<MonitoringOverviewShellProps> = (
         ? String(overview.product_analytics.active_users)
         : formatMetric(overview.metrics.active_users),
       metric: overview.metrics.active_users,
-      hint: 'PostHog (Phase 6)',
+      hint: 'PostHog',
       icon: Users,
     },
     {
       label: 'Requests',
       value: formatMetric(overview.metrics.http_requests),
       metric: overview.metrics.http_requests,
-      hint: 'Prometheus / OTel (Phase 4–5)',
+      hint: 'Prometheus / OTel',
       icon: Activity,
     },
     {
       label: 'API Latency (p95)',
       value: formatMetric(overview.metrics.api_latency_p95_ms, ' ms'),
       metric: overview.metrics.api_latency_p95_ms,
-      hint: 'OTel / Sentry / Prom (Phase 3–5)',
+      hint: 'OTel / Sentry / Prom',
       icon: Zap,
     },
     {
       label: 'Error Rate',
       value: formatMetric(overview.metrics.error_rate_pct, '%'),
       metric: overview.metrics.error_rate_pct,
-      hint: 'Sentry / OTel (Phase 3–4)',
+      hint: 'Sentry / OTel',
       icon: AlertTriangle,
     },
     {
@@ -121,7 +121,7 @@ export const MonitoringOverviewShell: React.FC<MonitoringOverviewShellProps> = (
       label: 'DB Latency',
       value: formatMetric(overview.metrics.db_latency_ms, ' ms'),
       metric: overview.metrics.db_latency_ms,
-      hint: 'OTel / Tempo (Phase 4–5)',
+      hint: 'OTel / Tempo',
       icon: Database,
     },
     {
@@ -271,7 +271,7 @@ export const MonitoringOverviewShell: React.FC<MonitoringOverviewShellProps> = (
           </div>
           {overview.recent_correlations.length === 0 ? (
             <p className="text-body-sm text-on-surface-variant">
-              No correlations yet. Once deployment, error, latency, and uptime adapters are enabled (Phases 2–8), overlapping events will be correlated with timestamp evidence and sampling metadata — without claiming unproven causation.
+              No correlations yet. Connect deployment, error, latency, and uptime sources, then click Run Correlation to link overlapping events with timestamp evidence and sampling metadata — without claiming unproven causation.
             </p>
           ) : (
             <ul className="flex flex-col gap-gutter-sm">

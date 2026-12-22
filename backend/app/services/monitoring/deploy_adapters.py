@@ -669,7 +669,7 @@ class RailwayDeployAdapter(_BaseDeployAdapter):
     ) -> AdapterSyncResult:
         token = _extract_token(credentials)
         pid = self._validate_project_id(conn)
-        unavailable = ["CPU/RAM/network metrics require environmentId & serviceId and are queried in Phase 5+."]
+        unavailable = ["CPU/RAM/network metrics require Railway environmentId and serviceId."]
         if not token:
             return AdapterSyncResult(status="not_configured", message="Railway token not configured.")
         if not pid:

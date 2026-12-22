@@ -22,7 +22,7 @@ def get_otlp_protocol_matrix() -> dict[str, Any]:
             "supported": True,
             "content_type": "application/json",
             "endpoint_pattern": "/api/v1/monitoring/ingest/otel/{token}/v1/{traces,metrics,logs}",
-            "notes": "Native receiver scheduled in Phase 4 with PII scrubbing & shared rate limits.",
+            "notes": "Native OTLP/HTTP JSON receiver with PII scrubbing & shared rate limits.",
         },
         "otlp_http_protobuf": {
             "supported": pb_ready,
@@ -124,7 +124,7 @@ PROVIDER_CAPABILITIES: list[dict[str, Any]] = [
         "available_metrics": ["api_latency_p95_ms", "db_latency_ms", "distributed_traces", "error_spans"],
         "unavailable_metrics": ["historical_pull_without_tempo_prometheus"],
         "docs_url": "https://opentelemetry.io/docs/specs/otlp/",
-        "notes": "OTLP/HTTP JSON supported natively in Phase 4; Protobuf conditional; gRPC unsupported on standard HTTP PaaS.",
+        "notes": "OTLP/HTTP JSON supported natively; Protobuf conditional; gRPC unsupported on standard HTTP PaaS.",
     },
     {
         "provider_code": "grafana_cloud",
