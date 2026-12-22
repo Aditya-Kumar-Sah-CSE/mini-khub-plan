@@ -1,18 +1,25 @@
 import csv
 import io
-from datetime import datetime, timezone
-from decimal import Decimal
+from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import desc
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.secrets import (
+    SECRETS_MANAGER_NOTE,
+    encrypt_credentials,
+    using_dedicated_encryption_key,
+)
 from app.core.security import enforce_public_rate_limit
 from app.db.migrations import seed_infrastructure
 from app.db.session import get_db
 from app.models.infrastructure import (
+    InfrastructureActualExpense,
+    InfrastructureAlert,
     InfrastructureCostEstimate,
     InfrastructureCostHistory,
     InfrastructureDeploymentChecklist,
@@ -26,10 +33,12 @@ from app.models.infrastructure import (
 )
 from app.models.task import Task
 from app.schemas.infrastructure import (
+    ActualExpenseCreatePayload,
     CalculateEstimatePayload,
     ChecklistTogglePayload,
     CostHistoryCreatePayload,
     InfraProfileUpdate,
+    IntegrationCredentialsPayload,
     ManualFxRatePayload,
     PricingPlanCreate,
     PricingPlanUpdate,
@@ -52,6 +61,10 @@ from app.services.infra_calculator import (
     compute_and_save_estimate,
     compute_scaling_scenarios,
     ensure_project_infra_rows,
+)
+from app.services.infra_intelligence import (
+    analyze_architecture,
+    compute_and_sync_alerts,
 )
 
 router = APIRouter()
@@ -111,6 +124,10 @@ def _serialize_profile(profile) -> dict[str, Any]:
         "warn_threshold_percent": int(profile.warn_threshold_percent or 70),
         "scale_threshold_percent": int(profile.scale_threshold_percent or 85),
         "critical_threshold_percent": int(profile.critical_threshold_percent or 95),
+        "budget_alert_percent": int(profile.budget_alert_percent or 80),
+        "expiry_warning_days": int(profile.expiry_warning_days or 30),
+        "domain_expiry_date": profile.domain_expiry_date,
+        "ssl_expiry_date": profile.ssl_expiry_date,
         "share_infra_with_client": bool(profile.share_infra_with_client),
         "is_ecommerce": bool(profile.is_ecommerce),
         "notes": profile.notes,
@@ -312,6 +329,10 @@ def _build_catalog_payload(db: Session) -> dict[str, Any]:
                 "last_sync_at": i.last_sync_at,
                 "last_sync_status": i.last_sync_status,
                 "last_sync_message": i.last_sync_message,
+                "credentials_configured": bool(i.credentials_configured),
+                "credentials_updated_at": i.credentials_updated_at,
+                "dedicated_encryption_key": using_dedicated_encryption_key(),
+                "secret_storage_note": SECRETS_MANAGER_NOTE,
             }
             for i in integrations
         ],
@@ -326,6 +347,89 @@ def _build_catalog_payload(db: Session) -> dict[str, Any]:
             }
             for r in fx_rows
         ],
+    }
+
+
+def _build_variance_comparison(
+    history: list[InfrastructureCostHistory],
+    actual_expenses: list[InfrastructureActualExpense],
+    latest_estimate: InfrastructureCostEstimate | None,
+) -> list[dict[str, Any]]:
+    by_period: dict[str, dict[str, Decimal]] = {}
+    for h in history:
+        bucket = by_period.setdefault(
+            h.period_label,
+            {"estimated": Decimal("0.00"), "actual": Decimal("0.00"), "has_history_actual": Decimal("0")},
+        )
+        est_val = Decimal(str(h.estimated_monthly or 0))
+        if est_val > bucket["estimated"]:
+            bucket["estimated"] = est_val
+        if h.actual_monthly is not None and Decimal(str(h.actual_monthly)) > 0:
+            bucket["actual"] = Decimal(str(h.actual_monthly))
+            bucket["has_history_actual"] = Decimal("1")
+
+    actual_sum_by_period: dict[str, Decimal] = {}
+    for exp in actual_expenses:
+        actual_sum_by_period[exp.period_label] = (
+            actual_sum_by_period.get(exp.period_label, Decimal("0.00"))
+            + Decimal(str(exp.monthly_equivalent or 0))
+        )
+
+    for period, total_actual in actual_sum_by_period.items():
+        bucket = by_period.setdefault(
+            period,
+            {
+                "estimated": Decimal(str(latest_estimate.internal_monthly_total or 0))
+                if latest_estimate
+                else Decimal("0.00"),
+                "actual": Decimal("0.00"),
+                "has_history_actual": Decimal("0"),
+            },
+        )
+        bucket["actual"] = total_actual
+
+    rows: list[dict[str, Any]] = []
+    for period, vals in by_period.items():
+        est = vals["estimated"].quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        act = vals["actual"].quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        var = (act - est).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        var_pct = (
+            float(((var / est) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+            if est > 0
+            else None
+        )
+        rows.append(
+            {
+                "period_label": period,
+                "estimated_monthly": float(est),
+                "actual_monthly": float(act),
+                "variance_amount": float(var),
+                "variance_percent": var_pct,
+                "status": "over_budget" if var > 0 else ("under_budget" if var < 0 else "on_target"),
+            }
+        )
+    return rows
+
+
+def _serialize_actual_expense(exp: InfrastructureActualExpense) -> dict[str, Any]:
+    return {
+        "id": exp.id,
+        "period_label": exp.period_label,
+        "service_slug": exp.service_slug,
+        "provider_name": exp.provider_name,
+        "description": exp.description,
+        "billing_cycle": exp.billing_cycle,
+        "native_currency": exp.native_currency,
+        "native_amount": float(exp.native_amount or 0),
+        "fx_rate": float(exp.fx_rate or 1),
+        "fx_source": exp.fx_source,
+        "fx_timestamp": exp.fx_timestamp,
+        "converted_amount": float(exp.converted_amount or 0),
+        "monthly_equivalent": float(exp.monthly_equivalent or 0),
+        "source_type": exp.source_type,
+        "invoice_reference": exp.invoice_reference,
+        "expense_date": exp.expense_date,
+        "recorded_at": exp.recorded_at,
     }
 
 
@@ -386,6 +490,30 @@ def _build_project_workspace_payload(db: Session, project_id: int) -> dict[str, 
 
     latest_est = _serialize_estimate(estimates[0]) if estimates else None
     fx_info = fetch_fx_rate(db, "USD", profile.currency or "INR", force_refresh=False)
+    actual_expenses = (
+        db.query(InfrastructureActualExpense)
+        .filter(InfrastructureActualExpense.project_id == project.id)
+        .order_by(desc(InfrastructureActualExpense.recorded_at), desc(InfrastructureActualExpense.id))
+        .limit(100)
+        .all()
+    )
+    alerts = compute_and_sync_alerts(
+        db,
+        project=project,
+        profile=profile,
+        assumptions=assumptions,
+        selections=selections,
+        latest_estimate=estimates[0] if estimates else None,
+    )
+    arch_intel = analyze_architecture(
+        db,
+        project=project,
+        profile=profile,
+        assumptions=assumptions,
+        selections=selections,
+    )
+    variance = _build_variance_comparison(history, actual_expenses, estimates[0] if estimates else None)
+    db.commit()
 
     return {
         "project_id": project.id,
@@ -438,6 +566,26 @@ def _build_project_workspace_payload(db: Session, project_id: int) -> dict[str, 
             }
             for h in history
         ],
+        "actual_expenses": [_serialize_actual_expense(a) for a in actual_expenses],
+        "variance_comparison": variance,
+        "alerts": [
+            {
+                "id": al.id,
+                "dedupe_key": al.dedupe_key,
+                "alert_type": al.alert_type,
+                "severity": al.severity,
+                "title": al.title,
+                "message": al.message,
+                "metric_value": al.metric_value,
+                "threshold_value": al.threshold_value,
+                "recommended_action": al.recommended_action,
+                "is_resolved": bool(al.is_resolved),
+                "resolved_at": al.resolved_at,
+                "created_at": al.created_at,
+            }
+            for al in alerts
+        ],
+        "architecture_intelligence": arch_intel,
         "fx_usd": fx_info,
     }
 
@@ -607,6 +755,251 @@ def sync_pricing_sources(db: Session = Depends(get_db)):
     seed_infrastructure(db)
     db.commit()
     return sync_all_pricing_adapters(db)
+
+
+@router.put("/infrastructure/integrations/{provider_code}/credentials")
+def save_integration_credentials(
+    provider_code: str,
+    payload: IntegrationCredentialsPayload,
+    db: Session = Depends(get_db),
+):
+    integ = (
+        db.query(ProviderIntegration)
+        .filter(ProviderIntegration.provider_code == provider_code)
+        .first()
+    )
+    if integ is None:
+        raise HTTPException(status_code=404, detail="Provider integration not found")
+    integ.encrypted_credentials = encrypt_credentials(payload.credentials)
+    integ.credentials_configured = True
+    integ.credentials_updated_at = _utcnow()
+    db.commit()
+    return {
+        "provider_code": integ.provider_code,
+        "credentials_configured": True,
+        "credentials_updated_at": integ.credentials_updated_at,
+        "dedicated_encryption_key": using_dedicated_encryption_key(),
+        "secret_storage_note": SECRETS_MANAGER_NOTE,
+    }
+
+
+@router.delete("/infrastructure/integrations/{provider_code}/credentials", status_code=status.HTTP_204_NO_CONTENT)
+def delete_integration_credentials(provider_code: str, db: Session = Depends(get_db)):
+    integ = (
+        db.query(ProviderIntegration)
+        .filter(ProviderIntegration.provider_code == provider_code)
+        .first()
+    )
+    if integ is None:
+        raise HTTPException(status_code=404, detail="Provider integration not found")
+    integ.encrypted_credentials = None
+    integ.credentials_configured = False
+    integ.credentials_updated_at = None
+    db.commit()
+    return None
+
+
+@router.post(
+    "/projects/{project_id}/infrastructure/actual-expenses",
+    status_code=status.HTTP_201_CREATED,
+)
+def create_actual_expense(
+    project_id: int,
+    payload: ActualExpenseCreatePayload,
+    db: Session = Depends(get_db),
+):
+    project = get_project_or_404(db, project_id)
+    profile, _ = ensure_project_infra_rows(db, project)
+    target_currency = (profile.currency or project.currency or "INR").upper()
+    native_cur = payload.native_currency.upper().strip()
+    fx_info = fetch_fx_rate(db, native_cur, target_currency, force_refresh=False)
+    rate_raw = fx_info.get("rate")
+    fx_dec = Decimal(str(rate_raw)) if rate_raw is not None else Decimal("1")
+    native_dec = Decimal(str(payload.native_amount)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    converted = (native_dec * fx_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    monthly_eq = (
+        (converted / Decimal("12")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if payload.billing_cycle == "annual"
+        else (Decimal("0.00") if payload.billing_cycle == "one_time" else converted)
+    )
+    row = InfrastructureActualExpense(
+        project_id=project.id,
+        period_label=payload.period_label.strip(),
+        service_slug=payload.service_slug.strip(),
+        provider_name=payload.provider_name.strip(),
+        description=(payload.description or "").strip() or None,
+        billing_cycle=payload.billing_cycle,
+        native_currency=native_cur,
+        native_amount=native_dec,
+        fx_rate=fx_dec,
+        fx_source=fx_info.get("source_url") or fx_info.get("source_type"),
+        fx_timestamp=fx_info.get("fetched_at"),
+        converted_amount=converted,
+        monthly_equivalent=monthly_eq,
+        source_type="manual",
+        invoice_reference=(payload.invoice_reference or "").strip() or None,
+        expense_date=payload.expense_date,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _serialize_actual_expense(row)
+
+
+@router.delete(
+    "/projects/{project_id}/infrastructure/actual-expenses/{expense_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_actual_expense(project_id: int, expense_id: int, db: Session = Depends(get_db)):
+    get_project_or_404(db, project_id)
+    row = (
+        db.query(InfrastructureActualExpense)
+        .filter(
+            InfrastructureActualExpense.id == expense_id,
+            InfrastructureActualExpense.project_id == project_id,
+        )
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Actual expense not found")
+    db.delete(row)
+    db.commit()
+    return None
+
+
+@router.post("/projects/{project_id}/infrastructure/actual-expenses/import-csv")
+async def import_actual_expenses_csv(
+    project_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    project = get_project_or_404(db, project_id)
+    profile, _ = ensure_project_infra_rows(db, project)
+    target_currency = (profile.currency or project.currency or "INR").upper()
+
+    raw_bytes = await file.read()
+    if len(raw_bytes) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="CSV file exceeds 2 MB limit.")
+
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=400, detail="CSV must be UTF-8 encoded.")
+
+    reader = csv.DictReader(io.StringIO(text))
+    imported = 0
+    skipped = 0
+    fx_cache: dict[str, dict[str, Any]] = {}
+
+    for row_dict in reader:
+        norm = {str(k).strip().lower(): (v or "").strip() for k, v in row_dict.items() if k}
+        amount_str = norm.get("amount") or norm.get("native_amount") or norm.get("cost")
+        provider = norm.get("provider") or norm.get("provider_name") or ""
+        service = norm.get("service") or norm.get("service_slug") or "other"
+        if not amount_str or not provider:
+            skipped += 1
+            continue
+        try:
+            native_dec = Decimal(amount_str.replace(",", "")).quantize(
+                Decimal("0.0001"), rounding=ROUND_HALF_UP
+            )
+            if native_dec < 0:
+                skipped += 1
+                continue
+        except (InvalidOperation, ValueError):
+            skipped += 1
+            continue
+
+        cur = (norm.get("currency") or target_currency).upper()
+        if cur not in fx_cache:
+            fx_cache[cur] = fetch_fx_rate(db, cur, target_currency, force_refresh=False)
+        fx_info = fx_cache[cur]
+        fx_dec = Decimal(str(fx_info.get("rate") or 1))
+        converted = (native_dec * fx_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        cycle = norm.get("billing_cycle", "monthly").lower()
+        if cycle not in ("monthly", "annual", "one_time"):
+            cycle = "monthly"
+        monthly_eq = (
+            (converted / Decimal("12")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if cycle == "annual"
+            else (Decimal("0.00") if cycle == "one_time" else converted)
+        )
+        exp_date: date | None = None
+        if norm.get("date"):
+            try:
+                exp_date = date.fromisoformat(norm["date"])
+            except ValueError:
+                exp_date = None
+        period = norm.get("period") or (
+            exp_date.strftime("%b %Y") if exp_date else _utcnow().strftime("%b %Y")
+        )
+        db.add(
+            InfrastructureActualExpense(
+                project_id=project.id,
+                period_label=period,
+                service_slug=service.lower().replace(" ", "_"),
+                provider_name=provider,
+                description=norm.get("notes") or norm.get("description") or None,
+                billing_cycle=cycle,
+                native_currency=cur,
+                native_amount=native_dec,
+                fx_rate=fx_dec,
+                fx_source=fx_info.get("source_url") or fx_info.get("source_type"),
+                fx_timestamp=fx_info.get("fetched_at"),
+                converted_amount=converted,
+                monthly_equivalent=monthly_eq,
+                source_type="csv_import",
+                invoice_reference=norm.get("reference") or norm.get("invoice_reference") or None,
+                expense_date=exp_date,
+            )
+        )
+        imported += 1
+
+    db.commit()
+    return {"imported_count": imported, "skipped_count": skipped}
+
+
+@router.get("/projects/{project_id}/infrastructure/variance")
+def get_infrastructure_variance(project_id: int, db: Session = Depends(get_db)):
+    project = get_project_or_404(db, project_id)
+    history = (
+        db.query(InfrastructureCostHistory)
+        .filter(InfrastructureCostHistory.project_id == project.id)
+        .order_by(desc(InfrastructureCostHistory.recorded_at))
+        .all()
+    )
+    actuals = (
+        db.query(InfrastructureActualExpense)
+        .filter(InfrastructureActualExpense.project_id == project.id)
+        .all()
+    )
+    latest = (
+        db.query(InfrastructureCostEstimate)
+        .filter(InfrastructureCostEstimate.project_id == project.id)
+        .order_by(desc(InfrastructureCostEstimate.id))
+        .first()
+    )
+    return {"comparisons": _build_variance_comparison(history, actuals, latest)}
+
+
+@router.post("/projects/{project_id}/infrastructure/alerts/{alert_id}/resolve")
+def resolve_infrastructure_alert(project_id: int, alert_id: int, db: Session = Depends(get_db)):
+    get_project_or_404(db, project_id)
+    alert = (
+        db.query(InfrastructureAlert)
+        .filter(
+            InfrastructureAlert.id == alert_id,
+            InfrastructureAlert.project_id == project_id,
+        )
+        .first()
+    )
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    alert.is_resolved = True
+    alert.resolved_at = _utcnow()
+    db.commit()
+    return {"id": alert.id, "is_resolved": True, "resolved_at": alert.resolved_at}
 
 
 @router.get("/projects/{project_id}/infrastructure")

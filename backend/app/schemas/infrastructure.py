@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
@@ -75,6 +75,10 @@ class InfraProfileUpdate(BaseModel):
     warn_threshold_percent: Optional[int] = Field(None, ge=1, le=99)
     scale_threshold_percent: Optional[int] = Field(None, ge=1, le=99)
     critical_threshold_percent: Optional[int] = Field(None, ge=1, le=100)
+    budget_alert_percent: Optional[int] = Field(None, ge=1, le=100)
+    expiry_warning_days: Optional[int] = Field(None, ge=1, le=365)
+    domain_expiry_date: Optional[date] = None
+    ssl_expiry_date: Optional[date] = None
     share_infra_with_client: Optional[bool] = None
     is_ecommerce: Optional[bool] = None
     notes: Optional[str] = Field(None, max_length=2000)
@@ -135,6 +139,22 @@ class CostHistoryCreatePayload(BaseModel):
     actual_monthly: Optional[Decimal] = Field(None, ge=0)
     estimated_annual: Optional[Decimal] = Field(None, ge=0)
     notes: Optional[str] = Field(None, max_length=1000)
+
+
+class ActualExpenseCreatePayload(BaseModel):
+    period_label: str = Field(..., min_length=1, max_length=60)
+    service_slug: str = Field(..., min_length=1, max_length=60)
+    provider_name: str = Field(..., min_length=1, max_length=120)
+    description: Optional[str] = Field(None, max_length=500)
+    billing_cycle: Literal["monthly", "annual", "one_time"] = "monthly"
+    native_currency: str = Field(default="INR", min_length=3, max_length=10)
+    native_amount: Decimal = Field(..., ge=0)
+    invoice_reference: Optional[str] = Field(None, max_length=120)
+    expense_date: Optional[date] = None
+
+
+class IntegrationCredentialsPayload(BaseModel):
+    credentials: dict[str, str] = Field(..., min_length=1)
 
 
 class PricingSnapshotOut(BaseModel):

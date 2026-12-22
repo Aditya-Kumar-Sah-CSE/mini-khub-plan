@@ -1,12 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Bell,
   CheckCircle2,
   ExternalLink,
   Layers,
   ShieldAlert,
+  Sparkles,
 } from 'lucide-react';
+import { apiClient } from '../../services/apiClient';
 import type { InfraWorkspaceData } from '../../types/infrastructure';
 import { formatCurrency, formatShortDate } from '../../utils/format';
 
@@ -14,15 +17,31 @@ interface InfraDashboardTabProps {
   workspace: InfraWorkspaceData;
   onGoToStack: () => void;
   onOpenCatalog: () => void;
+  onRefresh?: (msg: string) => void;
 }
 
 export const InfraDashboardTab: React.FC<InfraDashboardTabProps> = ({
   workspace,
   onGoToStack,
   onOpenCatalog,
+  onRefresh,
 }) => {
   const { profile, latest_estimate: est, selections, scaling_scenarios: scenarios } = workspace;
+  const [resolvingId, setResolvingId] = useState<number | null>(null);
   const currency = profile.currency || 'INR';
+
+  const activeAlerts = (workspace.alerts ?? []).filter((a) => !a.is_resolved);
+  const archFindings = workspace.architecture_intelligence?.findings ?? [];
+
+  const handleResolveAlert = async (alertId: number) => {
+    setResolvingId(alertId);
+    try {
+      await apiClient.resolveInfraAlert(workspace.project_id, alertId);
+      onRefresh?.('Alert marked as resolved.');
+    } finally {
+      setResolvingId(null);
+    }
+  };
 
   const tier1000 = scenarios.find((s) => s.user_tier === 1000) ?? scenarios[0];
   const hostingSel = selections.find((s) => s.service_slug === 'backend_hosting' && s.is_enabled);
@@ -231,6 +250,110 @@ export const InfraDashboardTab: React.FC<InfraDashboardTabProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Active Infrastructure Alerts (6 Categories) */}
+      {activeAlerts.length > 0 && (
+        <section
+          aria-label="Infrastructure alerts"
+          className="bg-surface-container-lowest border border-warning/40 rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-sm"
+        >
+          <h2 className="font-title text-title-md text-on-surface flex items-center gap-gutter-sm">
+            <Bell className="w-4 h-4 text-warning" aria-hidden="true" />
+            Infrastructure Alerts ({activeAlerts.length})
+          </h2>
+          <ul className="flex flex-col gap-gutter-xs">
+            {activeAlerts.map((al) => (
+              <li
+                key={al.id}
+                className="p-gutter-sm rounded border border-outline-variant bg-surface-container-low/40 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm text-body-sm"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`px-1.5 py-0.5 rounded-sm font-label text-[11px] uppercase ${
+                        al.severity === 'critical'
+                          ? 'bg-error-container text-on-error-container'
+                          : al.severity === 'warning'
+                            ? 'bg-warning-container text-on-warning-container'
+                            : 'bg-surface-container text-secondary'
+                      }`}
+                    >
+                      {al.severity}
+                    </span>
+                    <span className="text-[11px] font-label text-on-surface-variant uppercase">
+                      {al.alert_type}
+                    </span>
+                    <strong className="text-on-surface">{al.title}</strong>
+                  </div>
+                  <p className="text-on-surface-variant mt-0.5">{al.message}</p>
+                  {al.recommended_action && (
+                    <p className="text-[12px] text-secondary mt-0.5">{al.recommended_action}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={resolvingId === al.id}
+                  onClick={() => handleResolveAlert(al.id)}
+                  className="px-gutter-md py-1 rounded border border-outline-variant bg-surface-container-lowest font-label text-[11px] shrink-0 hover:bg-surface-container-low disabled:opacity-50"
+                >
+                  Resolve
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* Architecture Intelligence */}
+      {archFindings.length > 0 && (
+        <section
+          aria-label="Architecture intelligence"
+          className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-sm"
+        >
+          <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <h2 className="font-title text-title-md text-on-surface flex items-center gap-gutter-sm">
+              <Sparkles className="w-4 h-4 text-secondary" aria-hidden="true" />
+              Architecture Intelligence
+            </h2>
+            <span className="text-label-sm font-label text-on-surface-variant">
+              {workspace.architecture_intelligence?.missing_count ?? 0} missing ·{' '}
+              {workspace.architecture_intelligence?.redundant_count ?? 0} redundant ·{' '}
+              {workspace.architecture_intelligence?.alternative_count ?? 0} alternatives
+            </span>
+          </header>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-sm">
+            {archFindings.map((f, idx) => (
+              <div
+                key={idx}
+                className="p-gutter-sm rounded-lg border border-outline-variant bg-surface-container-low/40 text-body-sm flex flex-col gap-1"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span className="font-title text-on-surface">{f.title}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-sm font-label text-[11px] capitalize ${
+                      f.kind === 'missing'
+                        ? 'bg-warning-container text-on-warning-container'
+                        : f.kind === 'redundant'
+                          ? 'bg-surface-container text-primary'
+                          : 'bg-success-container text-on-success-container'
+                    }`}
+                  >
+                    {f.kind}
+                  </span>
+                </div>
+                <p className="text-on-surface-variant">{f.reason}</p>
+                <p className="text-[12px] text-secondary">{f.trade_off}</p>
+                {f.estimated_monthly_impact != null && (
+                  <p className="text-[12px] font-title text-success tabular-nums">
+                    Est. monthly impact: {f.estimated_monthly_impact <= 0 ? 'Save ' : '+'}
+                    {formatCurrency(Math.abs(f.estimated_monthly_impact), currency)}/mo
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Line-Item Cost Breakdown */}
       <section className="bg-surface-container-lowest border border-outline-variant rounded-lg overflow-hidden shadow-sm">

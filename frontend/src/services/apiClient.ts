@@ -968,6 +968,83 @@ export const apiClient = {
     });
   },
 
+  createInfraActualExpense(
+    projectId: number,
+    payload: {
+      period_label: string;
+      service_slug: string;
+      provider_name: string;
+      description?: string;
+      billing_cycle: 'monthly' | 'annual' | 'one_time';
+      native_currency: string;
+      native_amount: number;
+      invoice_reference?: string;
+      expense_date?: string | null;
+    }
+  ) {
+    return requestJson(`/projects/${projectId}/infrastructure/actual-expenses`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteInfraActualExpense(projectId: number, expenseId: number): Promise<void> {
+    return requestJson<void>(
+      `/projects/${projectId}/infrastructure/actual-expenses/${expenseId}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  async importInfraExpensesCsv(
+    projectId: number,
+    file: File
+  ): Promise<{ imported_count: number; skipped_count: number }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const token = getDevAuthToken();
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(
+      `${API_BASE_URL}/projects/${projectId}/infrastructure/actual-expenses/import-csv`,
+      { method: 'POST', body: formData, headers }
+    );
+    if (!resp.ok) {
+      let msg = `CSV import failed (${resp.status})`;
+      try {
+        const d = await resp.json();
+        if (d?.detail) msg = String(d.detail);
+      } catch {
+        // Fallback
+      }
+      throw new Error(msg);
+    }
+    responseCache.clear();
+    return resp.json() as Promise<{ imported_count: number; skipped_count: number }>;
+  },
+
+  resolveInfraAlert(projectId: number, alertId: number): Promise<{ id: number; is_resolved: boolean }> {
+    return requestJson(`/projects/${projectId}/infrastructure/alerts/${alertId}/resolve`, {
+      method: 'POST',
+    });
+  },
+
+  saveInfraIntegrationCredentials(
+    providerCode: string,
+    credentials: Record<string, string>
+  ): Promise<{ provider_code: string; credentials_configured: boolean; secret_storage_note: string }> {
+    return requestJson(`/infrastructure/integrations/${encodeURIComponent(providerCode)}/credentials`, {
+      method: 'PUT',
+      body: JSON.stringify({ credentials }),
+    });
+  },
+
+  deleteInfraIntegrationCredentials(providerCode: string): Promise<void> {
+    return requestJson<void>(
+      `/infrastructure/integrations/${encodeURIComponent(providerCode)}/credentials`,
+      { method: 'DELETE' }
+    );
+  },
+
   async downloadInfraCsv(projectId: number): Promise<void> {
     const token = getDevAuthToken();
     const headers = new Headers();

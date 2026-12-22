@@ -10,6 +10,8 @@ from app.models.idea import (
     ProjectIdeaNote,
 )
 from app.models.infrastructure import (
+    InfrastructureActualExpense,
+    InfrastructureAlert,
     InfrastructureCostEstimate,
     InfrastructureCostHistory,
     InfrastructureCostLineItem,
@@ -73,5 +75,7 @@ __all__ = [
     "InfrastructureScalingScenario",
     "InfrastructureDeploymentChecklist",
     "InfrastructureCostHistory",
+    "InfrastructureActualExpense",
+    "InfrastructureAlert",
 ]
 

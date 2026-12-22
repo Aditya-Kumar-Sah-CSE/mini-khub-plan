@@ -735,7 +735,7 @@ def compute_scaling_scenarios(
                     "recommended_resource": f"Backend: {rec_backend.plan_name}",
                     "reason": f"At {tier:,} MAU ({monthly_requests:,} req/mo), estimated utilization hits {est_util}%.",
                     "expected_additional_cost": (
-                        float(rec_backend.base_price) - float(cur_backend_plan.base_price)
+                        float(_q2(Decimal(str(rec_backend.base_price)) - Decimal(str(cur_backend_plan.base_price))))
                         if rec_backend.base_price is not None and cur_backend_plan.base_price is not None
                         else None
                     ),
@@ -749,7 +749,7 @@ def compute_scaling_scenarios(
                     "recommended_resource": f"Database: {rec_db.plan_name}",
                     "reason": f"Estimated DB size {req_db_gb} GB & {req_db_conns} connections at {tier:,} MAU.",
                     "expected_additional_cost": (
-                        float(rec_db.base_price) - float(cur_db_plan.base_price)
+                        float(_q2(Decimal(str(rec_db.base_price)) - Decimal(str(cur_db_plan.base_price))))
                         if rec_db.base_price is not None and cur_db_plan.base_price is not None
                         else None
                     ),

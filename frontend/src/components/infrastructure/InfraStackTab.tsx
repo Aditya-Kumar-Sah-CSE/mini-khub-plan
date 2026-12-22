@@ -49,6 +49,10 @@ export const InfraStackTab: React.FC<InfraStackTabProps> = ({
   const [warnPct, setWarnPct] = useState(String(profile.warn_threshold_percent));
   const [scalePct, setScalePct] = useState(String(profile.scale_threshold_percent));
   const [critPct, setCritPct] = useState(String(profile.critical_threshold_percent));
+  const [budgetAlertPct, setBudgetAlertPct] = useState(String(profile.budget_alert_percent ?? 80));
+  const [expiryWarnDays, setExpiryWarnDays] = useState(String(profile.expiry_warning_days ?? 30));
+  const [domainExpiry, setDomainExpiry] = useState(profile.domain_expiry_date ?? '');
+  const [sslExpiry, setSslExpiry] = useState(profile.ssl_expiry_date ?? '');
   const [shareClient, setShareClient] = useState(profile.share_infra_with_client);
   const [isEcom, setIsEcom] = useState(profile.is_ecommerce);
 
@@ -94,6 +98,10 @@ export const InfraStackTab: React.FC<InfraStackTabProps> = ({
         warn_threshold_percent: Number(warnPct || 70),
         scale_threshold_percent: Number(scalePct || 85),
         critical_threshold_percent: Number(critPct || 95),
+        budget_alert_percent: Number(budgetAlertPct || 80),
+        expiry_warning_days: Number(expiryWarnDays || 30),
+        domain_expiry_date: domainExpiry || null,
+        ssl_expiry_date: sslExpiry || null,
         share_infra_with_client: shareClient,
         is_ecommerce: isEcom,
       });
@@ -471,6 +479,50 @@ export const InfraStackTab: React.FC<InfraStackTabProps> = ({
                 className="w-1/3 px-1.5 py-1.5 rounded border border-outline-variant bg-surface text-body-sm tabular-nums"
               />
             </div>
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-label-sm text-on-surface-variant">Budget Alert / Expiry Days</span>
+            <div className="flex gap-1">
+              <input
+                type="number"
+                aria-label="Budget alert percent"
+                min="1"
+                max="100"
+                value={budgetAlertPct}
+                onChange={(e) => setBudgetAlertPct(e.target.value)}
+                className="w-1/2 px-gutter-sm py-1.5 rounded border border-outline-variant bg-surface text-body-sm tabular-nums"
+              />
+              <input
+                type="number"
+                aria-label="Expiry warning days"
+                min="1"
+                max="365"
+                value={expiryWarnDays}
+                onChange={(e) => setExpiryWarnDays(e.target.value)}
+                className="w-1/2 px-gutter-sm py-1.5 rounded border border-outline-variant bg-surface text-body-sm tabular-nums"
+              />
+            </div>
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-label-sm text-on-surface-variant">Domain Expiry Date</span>
+            <input
+              type="date"
+              value={domainExpiry}
+              onChange={(e) => setDomainExpiry(e.target.value)}
+              className="px-gutter-sm py-1.5 rounded border border-outline-variant bg-surface text-body-sm"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-label-sm text-on-surface-variant">SSL Expiry Date</span>
+            <input
+              type="date"
+              value={sslExpiry}
+              onChange={(e) => setSslExpiry(e.target.value)}
+              className="px-gutter-sm py-1.5 rounded border border-outline-variant bg-surface text-body-sm"
+            />
           </label>
         </div>
 

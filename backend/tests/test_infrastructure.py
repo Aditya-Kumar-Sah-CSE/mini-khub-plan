@@ -329,3 +329,157 @@ def test_project_isolation_duplicate_safe_checklist_auth_and_client_redaction(cl
     # Shared client report remains login-free
     assert client.get(f"/api/v1/client/{token1}/infrastructure-report").status_code == 200
 
+
+def test_encrypted_credentials_actual_expenses_csv_variance_alerts_and_arch_intel(client, monkeypatch):
+    from datetime import timedelta
+    from app.core.secrets import decrypt_credentials, encrypt_credentials
+
+    # 1. Credential encryption at rest (Fernet AES-128-CBC + HMAC-SHA256)
+    monkeypatch.setenv("INFRA_ENCRYPTION_KEY", "test-dedicated-master-passphrase-123")
+    token = encrypt_credentials({"AWS_ACCESS_KEY_ID": "AKIA_FAKE", "AWS_SECRET_ACCESS_KEY": "SECRET_XYZ"})
+    assert "AKIA_FAKE" not in token and "SECRET_XYZ" not in token
+    assert decrypt_credentials(token) == {
+        "AWS_ACCESS_KEY_ID": "AKIA_FAKE",
+        "AWS_SECRET_ACCESS_KEY": "SECRET_XYZ",
+    }
+
+    # Ensure catalog initializes provider_integrations
+    client.get("/api/v1/infrastructure/catalog")
+    saved_cred = client.put(
+        "/api/v1/infrastructure/integrations/aws_pricelist/credentials",
+        json={"credentials": {"AWS_ACCESS_KEY_ID": "AKIA_TEST", "AWS_SECRET_ACCESS_KEY": "SEC_TEST"}},
+    )
+    assert saved_cred.status_code == 200, saved_cred.text
+    assert saved_cred.json()["credentials_configured"] is True
+    assert "AKIA_TEST" not in saved_cred.text and "encrypted_credentials" not in saved_cred.json()
+
+    cat = client.get("/api/v1/infrastructure/catalog").json()
+    aws_int = next(i for i in cat["integrations"] if i["provider_code"] == "aws_pricelist")
+    assert aws_int["credentials_configured"] is True
+    assert "encrypted_credentials" not in aws_int
+    assert client.delete("/api/v1/infrastructure/integrations/aws_pricelist/credentials").status_code == 204
+
+    # 2. Setup project with budget cap, near-expiry domain/SSL, Redis under 200 MAU, and overloaded DB/email
+    proj = _create_project(client, "FinOps Alerts Shop", total_budget=60000.0)
+    pid = proj["project"]["id"]
+
+    client.post(
+        "/api/v1/infrastructure/fx/manual",
+        json={"base_currency": "USD", "quote_currency": "INR", "rate": 85},
+    )
+    render = next(p for p in cat["providers"] if p["code"] == "render")
+    render_starter = next(pl for pl in render["plans"] if pl["plan_name"] == "Starter")
+    client.patch(f"/api/v1/infrastructure/plans/{render_starter['id']}", json={"base_price": 20, "is_verified": True})
+    railway = next(p for p in cat["providers"] if p["code"] == "railway")
+    railway_hobby = railway["plans"][0]
+    client.patch(f"/api/v1/infrastructure/plans/{railway_hobby['id']}", json={"base_price": 5, "is_verified": True})
+
+    supabase = next(p for p in cat["providers"] if p["code"] == "supabase_pg")
+    supa_free = next(pl for pl in supabase["plans"] if pl["plan_name"] == "Free")
+    resend = next(p for p in cat["providers"] if p["code"] == "resend")
+    resend_free = next(pl for pl in resend["plans"] if "Free" in pl["plan_name"])
+    upstash = next(p for p in cat["providers"] if p["code"] == "upstash_redis")
+    upstash_free = next(pl for pl in upstash["plans"] if "Free" in pl["plan_name"])
+    obj = next(p for p in cat["providers"] if p["code"] == "supabase_storage")
+    obj_free = next(pl for pl in obj["plans"] if "Free" in pl["plan_name"])
+
+    exp_soon = (datetime.now(timezone.utc).date() + timedelta(days=5)).isoformat()
+    client.put(
+        f"/api/v1/projects/{pid}/infrastructure/profile",
+        json={
+            "monthly_infra_budget": 1000,
+            "budget_alert_percent": 80,
+            "expiry_warning_days": 30,
+            "domain_expiry_date": exp_soon,
+            "ssl_expiry_date": exp_soon,
+            "is_ecommerce": True,
+        },
+    )
+    client.put(
+        f"/api/v1/projects/{pid}/infrastructure/assumptions",
+        json={
+            "mau": 120,
+            "requests_per_user": 100,
+            "peak_concurrent_users": 50,
+            "database_storage_gb": 0.45,
+            "product_image_storage_gb": 0.9,
+            "file_upload_volume_gb": 0.2,
+            "emails_per_month": 2800,
+        },
+    )
+    ws = client.put(
+        f"/api/v1/projects/{pid}/infrastructure/selections",
+        json={
+            "selections": [
+                {"service_slug": "backend_hosting", "provider_id": render["id"], "pricing_snapshot_id": render_starter["id"], "quantity": 1},
+                {"service_slug": "database", "provider_id": supabase["id"], "pricing_snapshot_id": supa_free["id"], "quantity": 1},
+                {"service_slug": "email_service", "provider_id": resend["id"], "pricing_snapshot_id": resend_free["id"], "quantity": 1},
+                {"service_slug": "caching", "provider_id": upstash["id"], "pricing_snapshot_id": upstash_free["id"], "quantity": 1},
+                {"service_slug": "object_storage", "provider_id": obj["id"], "pricing_snapshot_id": obj_free["id"], "quantity": 1},
+            ]
+        },
+    ).json()
+
+    alert_types = {a["alert_type"] for a in ws["alerts"] if not a["is_resolved"]}
+    assert {"budget", "storage", "database", "expiry", "quota"}.issubset(alert_types)
+
+    # Resolve one alert
+    first_alert = ws["alerts"][0]
+    res_alert = client.post(f"/api/v1/projects/{pid}/infrastructure/alerts/{first_alert['id']}/resolve")
+    assert res_alert.status_code == 200 and res_alert.json()["is_resolved"] is True
+
+    # 3. Architecture Intelligence identifies missing, redundant Redis < 200 MAU, and cheaper verified alternative
+    intel = ws["architecture_intelligence"]
+    kinds = {f["kind"] for f in intel["findings"]}
+    assert "missing" in kinds
+    assert "redundant" in kinds
+    assert "alternative" in kinds  # Render Free ($0) cheaper than Render Starter ($20) or other verified free backend
+
+    # 4. Actual vs Estimated expense ledger + CSV billing import + monthly variance
+    exp_resp = client.post(
+        f"/api/v1/projects/{pid}/infrastructure/actual-expenses",
+        json={
+            "period_label": "Dec 2026",
+            "service_slug": "backend_hosting",
+            "provider_name": "Render",
+            "billing_cycle": "monthly",
+            "native_currency": "USD",
+            "native_amount": 15,
+            "invoice_reference": "INV-R-01",
+        },
+    )
+    assert exp_resp.status_code == 201, exp_resp.text
+    assert exp_resp.json()["converted_amount"] == 1275.0
+    assert exp_resp.json()["fx_rate"] == 85.0
+
+    csv_body = (
+        "date,service,provider,amount,currency,billing_cycle,period,reference,notes\n"
+        "2026-12-01,domain,Cloudflare Registrar,1200,INR,annual,Dec 2026,CF-99,Annual .com\n"
+        "2026-12-05,database,Supabase,500,INR,monthly,Dec 2026,SB-10,Compute add-on\n"
+        "invalid,missing_amt,,abc,INR,monthly,Dec 2026,,bad row\n"
+    )
+    imp = client.post(
+        f"/api/v1/projects/{pid}/infrastructure/actual-expenses/import-csv",
+        files={"file": ("billing.csv", csv_body.encode("utf-8"), "text/csv")},
+    )
+    assert imp.status_code == 200, imp.text
+    assert imp.json() == {"imported_count": 2, "skipped_count": 1}
+
+    # Monthly variance: Dec 2026 actual = 1275 + (1200/12 = 100) + 500 = 1875.00
+    var = client.get(f"/api/v1/projects/{pid}/infrastructure/variance").json()["comparisons"]
+    dec_row = next(r for r in var if r["period_label"] == "Dec 2026")
+    assert dec_row["actual_monthly"] == 1875.0
+    assert dec_row["variance_amount"] == round(1875.0 - dec_row["estimated_monthly"], 2)
+
+    # Delete actual expense cleanly
+    assert (
+        client.delete(
+            f"/api/v1/projects/{pid}/infrastructure/actual-expenses/{exp_resp.json()['id']}"
+        ).status_code
+        == 204
+    )
+
+    # Development project budget stays 100% untouched
+    assert client.get(f"/api/v1/projects/{pid}").json()["project"]["total_budget"] == 60000.0
+
+

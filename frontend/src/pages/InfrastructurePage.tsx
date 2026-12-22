@@ -175,6 +175,10 @@ export const InfrastructurePage: React.FC = () => {
               workspace={workspace}
               onGoToStack={() => setActiveTab('stack')}
               onOpenCatalog={() => setCatalogOpen(true)}
+              onRefresh={(msg) => {
+                setToast(msg);
+                loadAll();
+              }}
             />
           )}
           {activeTab === 'stack' && (

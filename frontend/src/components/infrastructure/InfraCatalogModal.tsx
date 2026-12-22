@@ -30,6 +30,24 @@ export const InfraCatalogModal: React.FC<InfraCatalogModalProps> = ({
 
   // Quick inline plan price edit
   const [priceDrafts, setPriceDrafts] = useState<Record<number, string>>({});
+  const [credKey, setCredKey] = useState('');
+  const [credVal, setCredVal] = useState('');
+  const [credProvider, setCredProvider] = useState('aws_pricelist');
+
+  const handleSaveCredential = async () => {
+    if (!credKey.trim() || !credVal.trim()) return;
+    setError(null);
+    try {
+      await apiClient.saveInfraIntegrationCredentials(credProvider, {
+        [credKey.trim()]: credVal.trim(),
+      });
+      setCredKey('');
+      setCredVal('');
+      onUpdated(`Encrypted credential saved for ${credProvider}.`);
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to save encrypted credential.'));
+    }
+  };
 
   const handleSyncApis = async () => {
     setSyncing(true);
@@ -129,9 +147,16 @@ export const InfraCatalogModal: React.FC<InfraCatalogModalProps> = ({
               {catalog.integrations.map((i) => (
                 <li key={i.provider_code} className="flex items-center justify-between gap-2">
                   <span>{i.display_name}</span>
-                  <span className="px-1.5 py-0.5 rounded bg-surface-container text-primary font-label">
-                    {i.last_sync_status || (i.requires_api_key ? 'Env Key' : 'Ready')}
-                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {i.credentials_configured && (
+                      <span className="px-1.5 py-0.5 rounded bg-success-container text-on-success-container font-label text-[10px]">
+                        Encrypted
+                      </span>
+                    )}
+                    <span className="px-1.5 py-0.5 rounded bg-surface-container text-primary font-label">
+                      {i.last_sync_status || (i.requires_api_key ? 'Env Key' : 'Ready')}
+                    </span>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -171,6 +196,50 @@ export const InfraCatalogModal: React.FC<InfraCatalogModalProps> = ({
                 Set FX
               </button>
             </div>
+          </div>
+        </div>
+
+        {/* Encrypted Integration Credentials (Fernet at rest; secrets manager recommended in prod) */}
+        <div className="p-gutter-md rounded-lg border border-outline-variant bg-surface flex flex-col gap-gutter-sm">
+          <h3 className="font-title text-title-sm text-on-surface">
+            Encrypted Integration Credentials (At Rest)
+          </h3>
+          <p className="text-[11px] text-on-surface-variant">
+            Stored encrypted with Fernet (INFRA_ENCRYPTION_KEY) and never returned in API responses. Prefer AWS/GCP Secrets Manager or Vault in production.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-gutter-xs">
+            <select
+              value={credProvider}
+              onChange={(e) => setCredProvider(e.target.value)}
+              className="px-gutter-sm py-1 rounded border border-outline-variant bg-surface-container-lowest text-body-sm"
+            >
+              {catalog.integrations.map((i) => (
+                <option key={i.provider_code} value={i.provider_code}>
+                  {i.display_name}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              placeholder="Env key (e.g. GCP_BILLING_API_KEY)"
+              value={credKey}
+              onChange={(e) => setCredKey(e.target.value)}
+              className="px-gutter-sm py-1 rounded border border-outline-variant bg-surface-container-lowest text-body-sm"
+            />
+            <input
+              type="password"
+              placeholder="Secret value"
+              value={credVal}
+              onChange={(e) => setCredVal(e.target.value)}
+              className="px-gutter-sm py-1 rounded border border-outline-variant bg-surface-container-lowest text-body-sm"
+            />
+            <button
+              type="button"
+              onClick={handleSaveCredential}
+              className="px-gutter-md py-1 rounded bg-primary text-on-primary font-label text-label-sm"
+            >
+              Encrypt &amp; Save
+            </button>
           </div>
         </div>
 

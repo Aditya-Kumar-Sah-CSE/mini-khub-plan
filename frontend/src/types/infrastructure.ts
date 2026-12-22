@@ -78,6 +78,10 @@ export interface InfraIntegrationStatus {
   last_sync_at?: string | null;
   last_sync_status?: string | null;
   last_sync_message?: string | null;
+  credentials_configured?: boolean;
+  credentials_updated_at?: string | null;
+  dedicated_encryption_key?: boolean;
+  secret_storage_note?: string;
 }
 
 export interface InfraFxRate {
@@ -113,6 +117,10 @@ export interface InfraProfile {
   warn_threshold_percent: number;
   scale_threshold_percent: number;
   critical_threshold_percent: number;
+  budget_alert_percent?: number;
+  expiry_warning_days?: number;
+  domain_expiry_date?: string | null;
+  ssl_expiry_date?: string | null;
   share_infra_with_client: boolean;
   is_ecommerce: boolean;
   notes?: string | null;
@@ -267,6 +275,68 @@ export interface InfraCostHistoryEntry {
   recorded_at?: string | null;
 }
 
+export interface InfraActualExpense {
+  id: number;
+  period_label: string;
+  service_slug: string;
+  provider_name: string;
+  description?: string | null;
+  billing_cycle: 'monthly' | 'annual' | 'one_time';
+  native_currency: string;
+  native_amount: number;
+  fx_rate: number;
+  fx_source?: string | null;
+  fx_timestamp?: string | null;
+  converted_amount: number;
+  monthly_equivalent: number;
+  source_type: string;
+  invoice_reference?: string | null;
+  expense_date?: string | null;
+  recorded_at?: string | null;
+}
+
+export interface InfraVarianceRow {
+  period_label: string;
+  estimated_monthly: number;
+  actual_monthly: number;
+  variance_amount: number;
+  variance_percent: number | null;
+  status: 'over_budget' | 'under_budget' | 'on_target';
+}
+
+export interface InfraAlertItem {
+  id: number;
+  dedupe_key: string;
+  alert_type: 'budget' | 'storage' | 'database' | 'expiry' | 'pricing' | 'quota';
+  severity: 'info' | 'warning' | 'critical';
+  title: string;
+  message: string;
+  metric_value?: string | null;
+  threshold_value?: string | null;
+  recommended_action?: string | null;
+  is_resolved: boolean;
+  resolved_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface InfraArchFinding {
+  kind: 'missing' | 'redundant' | 'alternative' | 'optimization';
+  severity: 'info' | 'warning' | 'critical';
+  service_slug: string;
+  title: string;
+  reason: string;
+  trade_off: string;
+  estimated_monthly_impact: number | null;
+}
+
+export interface InfraArchIntelligence {
+  total_findings: number;
+  missing_count: number;
+  redundant_count: number;
+  alternative_count: number;
+  findings: InfraArchFinding[];
+}
+
 export interface InfraWorkspaceData {
   project_id: number;
   project_name: string;
@@ -290,6 +360,10 @@ export interface InfraWorkspaceData {
   checklist: InfraChecklistItem[];
   checklist_completion_percent: number;
   cost_history: InfraCostHistoryEntry[];
+  actual_expenses?: InfraActualExpense[];
+  variance_comparison?: InfraVarianceRow[];
+  alerts?: InfraAlertItem[];
+  architecture_intelligence?: InfraArchIntelligence;
   fx_usd: InfraFxRate;
 }
 

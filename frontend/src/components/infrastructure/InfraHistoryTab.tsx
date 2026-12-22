@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Download, Printer } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Download, Printer, Trash2, Upload } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
 import type { InfraWorkspaceData } from '../../types/infrastructure';
 import { extractErrorMessage, formatCurrency, formatShortDate } from '../../utils/format';
@@ -21,6 +21,63 @@ export const InfraHistoryTab: React.FC<InfraHistoryTabProps> = ({
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
+  const [expService, setExpService] = useState('backend_hosting');
+  const [expProvider, setExpProvider] = useState('');
+  const [expAmount, setExpAmount] = useState('');
+  const [expCurrency, setExpCurrency] = useState(currency);
+  const [expCycle, setExpCycle] = useState<'monthly' | 'annual' | 'one_time'>('monthly');
+  const [expRef, setExpRef] = useState('');
+
+  const handleAddActualExpense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!expProvider.trim() || !expAmount.trim()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await apiClient.createInfraActualExpense(workspace.project_id, {
+        period_label: periodLabel.trim(),
+        service_slug: expService,
+        provider_name: expProvider.trim(),
+        billing_cycle: expCycle,
+        native_currency: expCurrency,
+        native_amount: Number(expAmount),
+        invoice_reference: expRef.trim() || undefined,
+      });
+      setExpProvider('');
+      setExpAmount('');
+      setExpRef('');
+      onRefresh('Actual expense recorded.');
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to record actual expense.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleImportCsv = async (file: File | undefined) => {
+    if (!file) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await apiClient.importInfraExpensesCsv(workspace.project_id, file);
+      onRefresh(`Imported ${res.imported_count} actual expense(s) (${res.skipped_count} skipped).`);
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to import billing CSV.'));
+    } finally {
+      setSaving(false);
+      if (csvInputRef.current) csvInputRef.current.value = '';
+    }
+  };
+
+  const handleDeleteActual = async (expenseId: number) => {
+    try {
+      await apiClient.deleteInfraActualExpense(workspace.project_id, expenseId);
+      onRefresh('Actual expense deleted.');
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to delete expense.'));
+    }
+  };
 
   const chartPoints = [...workspace.cost_history].reverse();
   const maxVal = Math.max(
@@ -209,6 +266,209 @@ export const InfraHistoryTab: React.FC<InfraHistoryTabProps> = ({
           </div>
         )}
       </section>
+
+      {/* Monthly Estimated vs Actual Variance Comparison */}
+      {(workspace.variance_comparison ?? []).length > 0 && (
+        <section className="bg-surface-container-lowest border border-outline-variant rounded-lg overflow-hidden shadow-sm">
+          <header className="px-gutter-lg py-gutter-md border-b border-outline-variant">
+            <h3 className="font-title text-title-sm text-on-surface">
+              Monthly Variance Comparison (Estimated vs Actual)
+            </h3>
+          </header>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-body-sm tabular-nums">
+              <thead className="bg-surface-container-low border-b border-outline-variant">
+                <tr>
+                  <th className="px-gutter-md py-gutter-xs font-label text-on-surface-variant">Period</th>
+                  <th className="px-gutter-md py-gutter-xs font-label text-on-surface-variant text-right">Estimated</th>
+                  <th className="px-gutter-md py-gutter-xs font-label text-on-surface-variant text-right">Actual</th>
+                  <th className="px-gutter-md py-gutter-xs font-label text-on-surface-variant text-right">Variance</th>
+                  <th className="px-gutter-md py-gutter-xs font-label text-on-surface-variant">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-outline-variant">
+                {(workspace.variance_comparison ?? []).map((v) => (
+                  <tr key={v.period_label}>
+                    <td className="px-gutter-md py-gutter-xs font-title text-on-surface">{v.period_label}</td>
+                    <td className="px-gutter-md py-gutter-xs text-right">{formatCurrency(v.estimated_monthly, currency)}</td>
+                    <td className="px-gutter-md py-gutter-xs text-right">{formatCurrency(v.actual_monthly, currency)}</td>
+                    <td className="px-gutter-md py-gutter-xs text-right">
+                      {v.variance_amount > 0 ? '+' : ''}
+                      {formatCurrency(v.variance_amount, currency)}
+                      {v.variance_percent != null ? ` (${v.variance_percent}%)` : ''}
+                    </td>
+                    <td className="px-gutter-md py-gutter-xs">
+                      <span
+                        className={`px-1.5 py-0.5 rounded-sm font-label text-[11px] ${
+                          v.status === 'over_budget'
+                            ? 'bg-error-container text-on-error-container'
+                            : v.status === 'under_budget'
+                              ? 'bg-success-container text-on-success-container'
+                              : 'bg-surface-container text-primary'
+                        }`}
+                      >
+                        {v.status.replace('_', ' ')}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Manual Actual Expense Entry & Billing CSV Import */}
+      <form
+        onSubmit={handleAddActualExpense}
+        className="bg-surface-container-lowest border border-outline-variant rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-md print:hidden"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div>
+            <h3 className="font-title text-title-sm text-on-surface">
+              Record Actual Expense (Separate from Estimates)
+            </h3>
+            <p className="text-[12px] text-on-surface-variant">
+              Preserves native currency + FX timestamp. Billing CSV columns: date, service, provider, amount, currency, billing_cycle, period, reference
+            </p>
+          </div>
+          <div>
+            <input
+              ref={csvInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={(e) => handleImportCsv(e.target.files?.[0])}
+            />
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => csvInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-gutter-md py-1.5 rounded border border-outline-variant bg-surface-container-lowest font-label text-label-sm hover:bg-surface-container-low"
+            >
+              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+              Import Billing CSV
+            </button>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-gutter-sm items-end">
+          <select
+            value={expService}
+            onChange={(e) => setExpService(e.target.value)}
+            className="px-gutter-sm py-1.5 rounded border border-outline-variant bg-surface text-body-sm"
+          >
+            <option value="frontend_hosting">Frontend</option>
+            <option value="backend_hosting">Backend</option>
+            <option value="database">Database</option>
+            <option value="object_storage">Storage</option>
+            <option value="email_service">Email</option>
+            <option value="caching">Redis</option>
+            <option value="domain">Domain</option>
+            <option value="monitoring">Monitoring</option>
+          </select>
+          <input
+            type="text"
+            required
+            placeholder="Provider (e.g. Render)"
+            value={expProvider}
+            onChange={(e) => setExpProvider(e.target.value)}
+            className="px-gutter-sm py-1.5 rounded border border-outline-variant bg-surface text-body-sm"
+          />
+          <input
+            type="number"
+            required
+            min="0"
+            step="0.01"
+            placeholder="Amount"
+            value={expAmount}
+            onChange={(e) => setExpAmount(e.target.value)}
+            className="px-gutter-sm py-1.5 rounded border border-outline-variant bg-surface text-body-sm tabular-nums"
+          />
+          <div className="flex gap-1">
+            <select
+              value={expCurrency}
+              onChange={(e) => setExpCurrency(e.target.value)}
+              className="w-1/2 px-1.5 py-1.5 rounded border border-outline-variant bg-surface text-body-sm"
+            >
+              <option value="INR">INR</option>
+              <option value="USD">USD</option>
+              <option value="EUR">EUR</option>
+            </select>
+            <select
+              value={expCycle}
+              onChange={(e) => setExpCycle(e.target.value as 'monthly' | 'annual' | 'one_time')}
+              className="w-1/2 px-1.5 py-1.5 rounded border border-outline-variant bg-surface text-body-sm"
+            >
+              <option value="monthly">Mo</option>
+              <option value="annual">Yr</option>
+              <option value="one_time">1x</option>
+            </select>
+          </div>
+          <input
+            type="text"
+            placeholder="Invoice Ref"
+            value={expRef}
+            onChange={(e) => setExpRef(e.target.value)}
+            className="px-gutter-sm py-1.5 rounded border border-outline-variant bg-surface text-body-sm"
+          />
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-gutter-md py-1.5 rounded bg-secondary text-on-secondary font-label text-label-sm disabled:opacity-50"
+          >
+            Add Expense
+          </button>
+        </div>
+      </form>
+
+      {(workspace.actual_expenses ?? []).length > 0 && (
+        <div className="bg-surface-container-lowest border border-outline-variant rounded-lg overflow-x-auto">
+          <table className="w-full text-left border-collapse text-body-sm tabular-nums">
+            <thead className="bg-surface-container-low border-b border-outline-variant">
+              <tr>
+                <th className="px-gutter-md py-gutter-xs font-label text-on-surface-variant">Period</th>
+                <th className="px-gutter-md py-gutter-xs font-label text-on-surface-variant">Provider / Service</th>
+                <th className="px-gutter-md py-gutter-xs font-label text-on-surface-variant">Native</th>
+                <th className="px-gutter-md py-gutter-xs font-label text-on-surface-variant text-right">Monthly Eq.</th>
+                <th className="px-gutter-md py-gutter-xs font-label text-on-surface-variant">Source</th>
+                <th className="px-gutter-md py-gutter-xs font-label text-on-surface-variant text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-outline-variant">
+              {(workspace.actual_expenses ?? []).map((exp) => (
+                <tr key={exp.id}>
+                  <td className="px-gutter-md py-gutter-xs">{exp.period_label}</td>
+                  <td className="px-gutter-md py-gutter-xs">
+                    <span className="font-title text-on-surface">{exp.provider_name}</span>
+                    <span className="text-[11px] text-on-surface-variant ml-1">
+                      ({exp.service_slug.replace(/_/g, ' ')})
+                    </span>
+                  </td>
+                  <td className="px-gutter-md py-gutter-xs text-[12px] text-on-surface-variant">
+                    {exp.native_currency} {exp.native_amount} ({exp.billing_cycle})
+                  </td>
+                  <td className="px-gutter-md py-gutter-xs text-right font-title text-on-surface">
+                    {formatCurrency(exp.monthly_equivalent, currency)}
+                  </td>
+                  <td className="px-gutter-md py-gutter-xs text-[11px] capitalize">
+                    {exp.source_type.replace('_', ' ')}
+                  </td>
+                  <td className="px-gutter-md py-gutter-xs text-right">
+                    <button
+                      type="button"
+                      aria-label={`Delete expense ${exp.provider_name}`}
+                      onClick={() => handleDeleteActual(exp.id)}
+                      className="text-error hover:opacity-80"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 inline" aria-hidden="true" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {/* Log Snapshot Form */}
       <form

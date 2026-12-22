@@ -263,11 +263,42 @@ def seed_defaults(db: Session) -> None:
     db.commit()
 
 
+def _ensure_infra_columns(target_engine: Engine) -> None:
+    inspector = inspect(target_engine)
+    tables = set(inspector.get_table_names())
+    bool_default = "0" if target_engine.dialect.name == "sqlite" else "FALSE"
+
+    with target_engine.begin() as conn:
+        if "provider_integrations" in tables:
+            cols = {c["name"] for c in inspector.get_columns("provider_integrations")}
+            for name, col_def in [
+                ("encrypted_credentials", "TEXT NULL"),
+                ("credentials_configured", f"BOOLEAN NOT NULL DEFAULT {bool_default}"),
+                ("credentials_updated_at", "TIMESTAMP NULL"),
+            ]:
+                if name not in cols:
+                    conn.execute(text(f"ALTER TABLE provider_integrations ADD COLUMN {name} {col_def}"))
+
+        if "project_infrastructure_profiles" in tables:
+            cols = {c["name"] for c in inspector.get_columns("project_infrastructure_profiles")}
+            for name, col_def in [
+                ("budget_alert_percent", "INTEGER NOT NULL DEFAULT 80"),
+                ("expiry_warning_days", "INTEGER NOT NULL DEFAULT 30"),
+                ("domain_expiry_date", "DATE NULL"),
+                ("ssl_expiry_date", "DATE NULL"),
+            ]:
+                if name not in cols:
+                    conn.execute(
+                        text(f"ALTER TABLE project_infrastructure_profiles ADD COLUMN {name} {col_def}")
+                    )
+
+
 def run_migrations(target_engine: Engine | None = None) -> None:
     active_engine = target_engine or engine
     Base.metadata.create_all(bind=active_engine)
     _ensure_task_columns(active_engine)
     _ensure_pricing_columns(active_engine)
+    _ensure_infra_columns(active_engine)
     with Session(active_engine) as db:
         seed_defaults(db)
 

@@ -3,6 +3,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     Column,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -159,6 +160,9 @@ class ProviderIntegration(Base):
     last_sync_at = Column(DateTime, nullable=True)
     last_sync_status = Column(String(30), nullable=True)
     last_sync_message = Column(Text, nullable=True)
+    encrypted_credentials = Column(Text, nullable=True)
+    credentials_configured = Column(Boolean, nullable=False, default=False)
+    credentials_updated_at = Column(DateTime, nullable=True)
     updated_at = Column(
         DateTime,
         nullable=False,
@@ -192,6 +196,10 @@ class ProjectInfrastructureProfile(Base):
     warn_threshold_percent = Column(Integer, nullable=False, default=70)
     scale_threshold_percent = Column(Integer, nullable=False, default=85)
     critical_threshold_percent = Column(Integer, nullable=False, default=95)
+    budget_alert_percent = Column(Integer, nullable=False, default=80)
+    expiry_warning_days = Column(Integer, nullable=False, default=30)
+    domain_expiry_date = Column(Date, nullable=True)
+    ssl_expiry_date = Column(Date, nullable=True)
     share_infra_with_client = Column(Boolean, nullable=False, default=False)
     is_ecommerce = Column(Boolean, nullable=False, default=False)
     notes = Column(Text, nullable=True)
@@ -451,5 +459,65 @@ class InfrastructureCostHistory(Base):
 
     __table_args__ = (
         Index("idx_infra_history_proj_recorded", project_id, recorded_at),
+    )
+
+
+class InfrastructureActualExpense(Base):
+    __tablename__ = "infrastructure_actual_expenses"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_id = Column(
+        Integer,
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    period_label = Column(String(60), nullable=False)
+    service_slug = Column(String(60), nullable=False)
+    provider_name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    billing_cycle = Column(String(20), nullable=False, default="monthly")
+    native_currency = Column(String(10), nullable=False, default="INR")
+    native_amount = Column(Numeric(14, 4), nullable=False)
+    fx_rate = Column(Numeric(14, 6), nullable=False, default=1)
+    fx_source = Column(String(200), nullable=True)
+    fx_timestamp = Column(DateTime, nullable=True)
+    converted_amount = Column(Numeric(14, 2), nullable=False)
+    monthly_equivalent = Column(Numeric(14, 2), nullable=False)
+    source_type = Column(String(20), nullable=False, default="manual")
+    invoice_reference = Column(String(120), nullable=True)
+    expense_date = Column(Date, nullable=True)
+    recorded_at = Column(DateTime, nullable=False, default=_utcnow, server_default=func.current_timestamp())
+
+    __table_args__ = (
+        Index("idx_infra_actual_proj_period", project_id, period_label),
+    )
+
+
+class InfrastructureAlert(Base):
+    __tablename__ = "infrastructure_alerts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_id = Column(
+        Integer,
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    dedupe_key = Column(String(120), nullable=False)
+    alert_type = Column(String(30), nullable=False)
+    severity = Column(String(20), nullable=False, default="warning")
+    title = Column(String(180), nullable=False)
+    message = Column(Text, nullable=False)
+    metric_value = Column(String(80), nullable=True)
+    threshold_value = Column(String(80), nullable=True)
+    recommended_action = Column(Text, nullable=True)
+    is_resolved = Column(Boolean, nullable=False, default=False)
+    resolved_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=_utcnow, server_default=func.current_timestamp())
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "dedupe_key", name="uq_infra_alert_proj_key"),
+        Index("idx_infra_alerts_proj_resolved", project_id, is_resolved),
     )
 
