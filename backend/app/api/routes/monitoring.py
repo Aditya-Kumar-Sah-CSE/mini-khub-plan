@@ -1,8 +1,9 @@
+import json
 from datetime import timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import desc
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import desc, or_
 from sqlalchemy.orm import Session
 
 from app.core.rate_limit import shared_monitoring_limiter
@@ -31,7 +32,11 @@ from app.schemas.monitoring import (
     MonitoringConnectionUpdate,
 )
 from app.services.buildflow import get_project_or_404, log_activity
-from app.services.monitoring.base import generate_ingest_token, get_adapter
+from app.services.monitoring.base import (
+    generate_ingest_token,
+    get_adapter,
+    hash_ingest_token,
+)
 from app.services.monitoring.capabilities import (
     CAPABILITY_BY_CODE,
     PROVIDER_CAPABILITIES,
@@ -40,6 +45,12 @@ from app.services.monitoring.capabilities import (
 from app.services.monitoring.deploy_adapters import (
     DEPLOY_PROVIDER_CODES,
     register_phase2_adapters,
+)
+from app.services.monitoring.otel_ingest import (
+    MAX_OTLP_PAYLOAD_BYTES,
+    ingest_otlp_logs,
+    ingest_otlp_metrics,
+    ingest_otlp_traces,
 )
 from app.services.monitoring.sentry_adapter import register_phase3_adapters
 from app.services.monitoring.ssrf import SSRFBlockedError, validate_monitoring_url
@@ -60,6 +71,7 @@ INCIDENT_PROVIDER_CODES = frozenset({"sentry", "uptime_kuma", "grafana_cloud"})
 PHASE_READY_CODES = DEPLOY_PROVIDER_CODES | frozenset({"sentry"})
 
 router = APIRouter()
+ingest_router = APIRouter()
 
 _RANGE_HOURS = {"1h": 1, "24h": 24, "7d": 168, "30d": 720, "90d": 2160}
 
@@ -624,6 +636,186 @@ def create_task_from_incident(
         "task_id": task.id,
         "title": task.title,
     }
+
+
+@router.get("/projects/{project_id}/monitoring/logs")
+def list_monitoring_logs(
+    project_id: int,
+    time_range: str = Query("24h", alias="range"),
+    env: str = Query("all"),
+    level: str = Query("all"),
+    trace_id: str = Query(""),
+    search: str = Query(""),
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    project = get_project_or_404(db, project_id)
+    hours = _RANGE_HOURS.get(time_range, 24)
+    since = utcnow_naive() - timedelta(hours=hours)
+
+    q = db.query(MonitoringLogEntry).filter(
+        MonitoringLogEntry.project_id == project.id,
+        MonitoringLogEntry.logged_at >= since,
+    )
+    if env != "all":
+        q = q.filter(MonitoringLogEntry.environment == env)
+    if level != "all":
+        q = q.filter(MonitoringLogEntry.level == level.lower())
+    if trace_id.strip():
+        q = q.filter(MonitoringLogEntry.trace_id == trace_id.strip())
+    if search.strip():
+        pat = f"%{search.strip()}%"
+        q = q.filter(or_(MonitoringLogEntry.message.ilike(pat), MonitoringLogEntry.service_name.ilike(pat)))
+
+    total = q.count()
+    rows = q.order_by(desc(MonitoringLogEntry.logged_at), desc(MonitoringLogEntry.id)).limit(limit).all()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "provider_code": row.provider_code,
+                "environment": row.environment,
+                "service_name": row.service_name,
+                "level": row.level,
+                "message": row.message,
+                "trace_id": row.trace_id,
+                "attributes": row.attributes_json or {},
+                "logged_at": to_iso_utc(row.logged_at),
+            }
+            for row in rows
+        ],
+        "total": total,
+        "time_range": time_range,
+        "environment": env,
+    }
+
+
+@router.get("/projects/{project_id}/monitoring/traces")
+def list_monitoring_traces(
+    project_id: int,
+    time_range: str = Query("24h", alias="range"),
+    env: str = Query("all"),
+    errors_only: bool = Query(False),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    project = get_project_or_404(db, project_id)
+    hours = _RANGE_HOURS.get(time_range, 24)
+    since = utcnow_naive() - timedelta(hours=hours)
+
+    q = db.query(MonitoringTrace).filter(
+        MonitoringTrace.project_id == project.id,
+        MonitoringTrace.started_at >= since,
+    )
+    if env != "all":
+        q = q.filter(MonitoringTrace.environment == env)
+    if errors_only:
+        q = q.filter(MonitoringTrace.is_error.is_(True))
+
+    total = q.count()
+    rows = q.order_by(desc(MonitoringTrace.started_at), desc(MonitoringTrace.id)).limit(limit).all()
+    return {
+        "items": [
+            {
+                "id": tr.id,
+                "provider_code": tr.provider_code,
+                "environment": tr.environment,
+                "service_name": tr.service_name,
+                "trace_id": tr.trace_id,
+                "root_span_name": tr.root_span_name,
+                "http_method": tr.http_method,
+                "http_route": tr.http_route,
+                "http_status": tr.http_status,
+                "duration_ms": float(tr.duration_ms) if tr.duration_ms is not None else None,
+                "db_duration_ms": float(tr.db_duration_ms) if tr.db_duration_ms is not None else None,
+                "span_count": tr.span_count,
+                "is_error": bool(tr.is_error),
+                "is_sampled": bool(tr.is_sampled),
+                "sample_rate": float(tr.sample_rate) if tr.sample_rate is not None else None,
+                "spans": tr.spans_json or [],
+                "started_at": to_iso_utc(tr.started_at),
+            }
+            for tr in rows
+        ],
+        "total": total,
+        "time_range": time_range,
+        "environment": env,
+    }
+
+
+def _resolve_otel_connection(db: Session, raw_token: str) -> ProjectMonitoringConnection:
+    cleaned = (raw_token or "").strip()
+    if len(cleaned) < 16 or not cleaned.startswith("bf_otel_"):
+        raise HTTPException(status_code=401, detail="Invalid OTLP ingest token.")
+    digest = hash_ingest_token(cleaned)
+    conn = (
+        db.query(ProjectMonitoringConnection)
+        .filter(
+            ProjectMonitoringConnection.provider_code == "opentelemetry",
+            ProjectMonitoringConnection.ingest_token_hash == digest,
+        )
+        .first()
+    )
+    if conn is None:
+        raise HTTPException(status_code=401, detail="Unknown OTLP ingest token.")
+    if conn.ingest_token_revoked_at is not None or not conn.enabled:
+        raise HTTPException(status_code=403, detail="OTLP ingest token has been revoked or disabled.")
+    return conn
+
+
+async def _read_otlp_json(request: Request) -> dict[str, Any]:
+    ct = (request.headers.get("content-type") or "").lower()
+    if "protobuf" in ct:
+        raise HTTPException(
+            status_code=415,
+            detail=(
+                "OTLP/HTTP Protobuf packages (opentelemetry-proto / protobuf) are not installed "
+                "in this runtime. Configure your OTel exporter to send OTLP/HTTP JSON "
+                "(Content-Type: application/json) instead."
+            ),
+        )
+    raw = await request.body()
+    if len(raw) > MAX_OTLP_PAYLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"OTLP payload exceeds maximum size ({MAX_OTLP_PAYLOAD_BYTES} bytes).",
+        )
+    try:
+        parsed = json.loads(raw.decode("utf-8")) if raw else {}
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid OTLP JSON payload: {exc}")
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="OTLP payload root must be a JSON object.")
+    return parsed
+
+
+@ingest_router.post("/monitoring/ingest/otel/{token}/v1/{signal}")
+async def otlp_http_json_ingest(
+    token: str,
+    signal: str,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    sig = signal.strip().lower()
+    if sig not in ("traces", "metrics", "logs"):
+        raise HTTPException(status_code=404, detail="Unsupported OTLP signal. Use traces, metrics, or logs.")
+
+    conn = _resolve_otel_connection(db, token)
+    shared_monitoring_limiter.check(db, f"otel_ingest:{conn.id}", max_requests=60)
+    payload = await _read_otlp_json(request)
+
+    if sig == "traces":
+        stats = ingest_otlp_traces(db, conn, payload)
+    elif sig == "metrics":
+        stats = ingest_otlp_metrics(db, conn, payload)
+    else:
+        stats = ingest_otlp_logs(db, conn, payload)
+
+    conn.status = "connected"
+    conn.last_sync_at = utcnow_naive()
+    conn.last_error = None
+    db.commit()
+    return {"ok": True, "signal": sig, "project_id": conn.project_id, **stats}
 
 
 @router.get("/projects/{project_id}/monitoring/overview")

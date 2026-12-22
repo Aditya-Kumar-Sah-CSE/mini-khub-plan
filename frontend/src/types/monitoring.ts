@@ -235,3 +235,59 @@ export interface CreateIncidentTaskResponse {
   title: string;
 }
 
+export interface MonitoringLogItem {
+  id: number;
+  provider_code: string;
+  environment: string;
+  service_name: string | null;
+  level: string;
+  message: string;
+  trace_id: string | null;
+  attributes: Record<string, unknown>;
+  logged_at: string | null;
+}
+
+export interface MonitoringLogsResponse {
+  items: MonitoringLogItem[];
+  total: number;
+  time_range: MonitoringTimeRange;
+  environment: string;
+}
+
+export interface MonitoringTraceSpan {
+  span_id: string;
+  parent_span_id: string | null;
+  name: string;
+  duration_ms: number | null;
+  is_error: boolean;
+  is_db: boolean;
+  attributes: Record<string, unknown>;
+}
+
+export interface MonitoringTraceItem {
+  id: number;
+  provider_code: string;
+  environment: string;
+  service_name: string | null;
+  trace_id: string;
+  root_span_name: string | null;
+  http_method: string | null;
+  http_route: string | null;
+  http_status: number | null;
+  duration_ms: number | null;
+  db_duration_ms: number | null;
+  span_count: number;
+  is_error: boolean;
+  is_sampled: boolean;
+  sample_rate: number | null;
+  spans: MonitoringTraceSpan[];
+  started_at: string | null;
+}
+
+export interface MonitoringTracesResponse {
+  items: MonitoringTraceItem[];
+  total: number;
+  time_range: MonitoringTimeRange;
+  environment: string;
+}
+

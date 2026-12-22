@@ -41,8 +41,10 @@ import type {
   MonitoringConnectionTestResult,
   MonitoringDeploymentsResponse,
   MonitoringIncidentsResponse,
+  MonitoringLogsResponse,
   MonitoringOverviewPayload,
   MonitoringSyncResult,
+  MonitoringTracesResponse,
 } from '../types/monitoring';
 import type { Task, TaskListResponse, TaskPriority, TaskStatus } from '../types/task';
 
@@ -1230,6 +1232,38 @@ export const apiClient = {
     return requestJson<CreateIncidentTaskResponse>(
       `/projects/${projectId}/monitoring/incidents/${incidentId}/create-task`,
       { method: 'POST' }
+    );
+  },
+
+  listMonitoringLogs(
+    projectId: number,
+    params?: { range?: string; env?: string; level?: string; trace_id?: string; search?: string; limit?: number }
+  ): Promise<MonitoringLogsResponse> {
+    const qs = new URLSearchParams();
+    if (params?.range) qs.set('range', params.range);
+    if (params?.env) qs.set('env', params.env);
+    if (params?.level) qs.set('level', params.level);
+    if (params?.trace_id?.trim()) qs.set('trace_id', params.trace_id.trim());
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<MonitoringLogsResponse>(
+      `/projects/${projectId}/monitoring/logs${suffix}`
+    );
+  },
+
+  listMonitoringTraces(
+    projectId: number,
+    params?: { range?: string; env?: string; errors_only?: boolean; limit?: number }
+  ): Promise<MonitoringTracesResponse> {
+    const qs = new URLSearchParams();
+    if (params?.range) qs.set('range', params.range);
+    if (params?.env) qs.set('env', params.env);
+    if (params?.errors_only) qs.set('errors_only', 'true');
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<MonitoringTracesResponse>(
+      `/projects/${projectId}/monitoring/traces${suffix}`
     );
   },
 

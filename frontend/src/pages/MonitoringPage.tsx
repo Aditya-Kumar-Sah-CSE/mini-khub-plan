@@ -6,6 +6,7 @@ import { WorkspaceShell } from '../components/layout/WorkspaceShell';
 import { MonitoringDeploymentsTab } from '../components/monitoring/MonitoringDeploymentsTab';
 import { MonitoringIncidentsTab } from '../components/monitoring/MonitoringIncidentsTab';
 import { MonitoringIntegrationsTab } from '../components/monitoring/MonitoringIntegrationsTab';
+import { MonitoringLogsTracesTab } from '../components/monitoring/MonitoringLogsTracesTab';
 import { MonitoringOverviewShell } from '../components/monitoring/MonitoringOverviewShell';
 import { EditProjectModal } from '../components/projects/EditProjectModal';
 import { ProjectSubNav } from '../components/projects/ProjectSubNav';
@@ -18,23 +19,19 @@ import type {
   MonitoringDeploymentsResponse,
   MonitoringEnvironment,
   MonitoringIncidentsResponse,
+  MonitoringLogsResponse,
   MonitoringOverviewPayload,
   MonitoringTimeRange,
+  MonitoringTracesResponse,
 } from '../types/monitoring';
 import { extractErrorMessage } from '../utils/format';
 
 type MonitoringSubTab = 'overview' | 'integrations' | 'deployments' | 'incidents' | 'logs' | 'analytics';
 
 const PENDING_TABS: Record<
-  Exclude<MonitoringSubTab, 'overview' | 'integrations' | 'deployments' | 'incidents'>,
+  Exclude<MonitoringSubTab, 'overview' | 'integrations' | 'deployments' | 'incidents' | 'logs'>,
   { title: string; phase: string; description: string }
 > = {
-  logs: {
-    title: 'Logs & Distributed Traces',
-    phase: 'Phases 4 & 5',
-    description:
-      'OpenTelemetry OTLP/HTTP ingestion plus bounded Loki logs and Tempo trace excerpts are scheduled in Phases 4–5.',
-  },
   analytics: {
     title: 'Product Analytics',
     phase: 'Phase 6',
@@ -53,9 +50,15 @@ export const MonitoringPage: React.FC = () => {
   const [overview, setOverview] = useState<MonitoringOverviewPayload | null>(null);
   const [deployments, setDeployments] = useState<MonitoringDeploymentsResponse | null>(null);
   const [incidents, setIncidents] = useState<MonitoringIncidentsResponse | null>(null);
+  const [logsData, setLogsData] = useState<MonitoringLogsResponse | null>(null);
+  const [tracesData, setTracesData] = useState<MonitoringTracesResponse | null>(null);
   const [deployProviderFilter, setDeployProviderFilter] = useState<string>('all');
   const [incidentStatusFilter, setIncidentStatusFilter] = useState<string>('all');
   const [incidentSeverityFilter, setIncidentSeverityFilter] = useState<string>('all');
+  const [logLevel, setLogLevel] = useState<string>('all');
+  const [traceIdFilter, setTraceIdFilter] = useState<string>('');
+  const [logSearch, setLogSearch] = useState<string>('');
+  const [errorsOnlyTraces, setErrorsOnlyTraces] = useState<boolean>(false);
   const [timeRange, setTimeRange] = useState<MonitoringTimeRange>('24h');
   const [environment, setEnvironment] = useState<MonitoringEnvironment | 'all'>('all');
   const [activeTab, setActiveTab] = useState<MonitoringSubTab>('overview');
@@ -77,7 +80,7 @@ export const MonitoringPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const [detail, caps, conns, ov, deps, incs] = await Promise.all([
+        const [detail, caps, conns, ov, deps, incs, lg, tr] = await Promise.all([
           apiClient.getProjectDetail(pid),
           apiClient.getMonitoringCapabilities(),
           apiClient.listMonitoringConnections(pid),
@@ -89,6 +92,18 @@ export const MonitoringPage: React.FC = () => {
             status: incStatus,
             severity: incSeverity,
           }),
+          apiClient.listMonitoringLogs(pid, {
+            range,
+            env,
+            level: logLevel,
+            trace_id: traceIdFilter,
+            search: logSearch,
+          }),
+          apiClient.listMonitoringTraces(pid, {
+            range,
+            env,
+            errors_only: errorsOnlyTraces,
+          }),
         ]);
         setProjectDetail(detail);
         setCapabilities(caps);
@@ -96,13 +111,26 @@ export const MonitoringPage: React.FC = () => {
         setOverview(ov);
         setDeployments(deps);
         setIncidents(incs);
+        setLogsData(lg);
+        setTracesData(tr);
       } catch (err) {
         setError(extractErrorMessage(err, 'Unable to load monitoring workspace.'));
       } finally {
         setLoading(false);
       }
     },
-    [pid, timeRange, environment, deployProviderFilter, incidentStatusFilter, incidentSeverityFilter]
+    [
+      pid,
+      timeRange,
+      environment,
+      deployProviderFilter,
+      incidentStatusFilter,
+      incidentSeverityFilter,
+      logLevel,
+      traceIdFilter,
+      logSearch,
+      errorsOnlyTraces,
+    ]
   );
 
   useEffect(() => {
@@ -124,8 +152,20 @@ export const MonitoringPage: React.FC = () => {
         status: incidentStatusFilter,
         severity: incidentSeverityFilter,
       }),
+      apiClient.listMonitoringLogs(pid, {
+        range: timeRange,
+        env: environment,
+        level: logLevel,
+        trace_id: traceIdFilter,
+        search: logSearch,
+      }),
+      apiClient.listMonitoringTraces(pid, {
+        range: timeRange,
+        env: environment,
+        errors_only: errorsOnlyTraces,
+      }),
     ])
-      .then(([detail, caps, conns, ov, deps, incs]) => {
+      .then(([detail, caps, conns, ov, deps, incs, lg, tr]) => {
         if (!active) return;
         setProjectDetail(detail);
         setCapabilities(caps);
@@ -133,6 +173,8 @@ export const MonitoringPage: React.FC = () => {
         setOverview(ov);
         setDeployments(deps);
         setIncidents(incs);
+        setLogsData(lg);
+        setTracesData(tr);
         setError(null);
       })
       .catch((err) => {
@@ -145,24 +187,29 @@ export const MonitoringPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [pid, timeRange, environment, deployProviderFilter, incidentStatusFilter, incidentSeverityFilter]);
+  }, [
+    pid,
+    timeRange,
+    environment,
+    deployProviderFilter,
+    incidentStatusFilter,
+    incidentSeverityFilter,
+    logLevel,
+    traceIdFilter,
+    logSearch,
+    errorsOnlyTraces,
+  ]);
 
   const tabs: Array<{ id: MonitoringSubTab; label: string }> = [
     { id: 'overview', label: 'Overview' },
     { id: 'integrations', label: `Integrations (${connections.length})` },
     { id: 'deployments', label: `Deployments (${deployments?.total ?? 0})` },
     { id: 'incidents', label: `Incidents (${incidents?.open_count ?? 0})` },
-    { id: 'logs', label: 'Logs & Traces' },
+    { id: 'logs', label: `Logs & Traces (${(tracesData?.total ?? 0) + (logsData?.total ?? 0)})` },
     { id: 'analytics', label: 'Product Analytics' },
   ];
 
-  const pendingMeta =
-    activeTab !== 'overview' &&
-    activeTab !== 'integrations' &&
-    activeTab !== 'deployments' &&
-    activeTab !== 'incidents'
-      ? PENDING_TABS[activeTab]
-      : null;
+  const pendingMeta = activeTab === 'analytics' ? PENDING_TABS.analytics : null;
 
   return (
     <WorkspaceShell>
@@ -285,6 +332,26 @@ export const MonitoringPage: React.FC = () => {
                 setToast(msg);
                 loadAll();
               }}
+              onGoToIntegrations={() => setActiveTab('integrations')}
+            />
+          )}
+
+          {activeTab === 'logs' && (
+            <MonitoringLogsTracesTab
+              logs={logsData}
+              traces={tracesData}
+              timeRange={timeRange}
+              environment={environment}
+              logLevel={logLevel}
+              traceIdFilter={traceIdFilter}
+              logSearch={logSearch}
+              errorsOnly={errorsOnlyTraces}
+              onTimeRangeChange={setTimeRange}
+              onEnvironmentChange={setEnvironment}
+              onLogLevelChange={setLogLevel}
+              onTraceIdFilterChange={setTraceIdFilter}
+              onLogSearchChange={setLogSearch}
+              onErrorsOnlyChange={setErrorsOnlyTraces}
               onGoToIntegrations={() => setActiveTab('integrations')}
             />
           )}

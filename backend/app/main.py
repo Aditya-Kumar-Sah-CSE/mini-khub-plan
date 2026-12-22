@@ -166,10 +166,16 @@ app.include_router(
     prefix="/api/v1",
     tags=["Client Infrastructure Report"],
 )
-# Phase 1 Unified Monitoring & Observability (dev_auth protected)
+# Phase 1–4 Unified Monitoring & Observability (dev_auth protected)
 app.include_router(
     monitoring.router,
     prefix="/api/v1",
     tags=["Monitoring & Observability"],
     dependencies=dev_auth,
+)
+# Public OTLP/HTTP JSON push receiver (authenticated via per-project SHA-256 ingest token)
+app.include_router(
+    monitoring.ingest_router,
+    prefix="/api/v1",
+    tags=["OpenTelemetry Ingest"],
 )

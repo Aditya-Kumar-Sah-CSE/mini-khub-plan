@@ -1526,6 +1526,18 @@ describe('BuildFlow Component & API Integration Tests', () => {
       severity_filter: 'all',
       connected_incident_sources: [],
     });
+    vi.spyOn(apiClient, 'listMonitoringLogs').mockResolvedValue({
+      items: [],
+      total: 0,
+      time_range: '24h',
+      environment: 'all',
+    });
+    vi.spyOn(apiClient, 'listMonitoringTraces').mockResolvedValue({
+      items: [],
+      total: 0,
+      time_range: '24h',
+      environment: 'all',
+    });
     vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
       project_id: 1,
       project_name: 'NovaMart E-Commerce',
@@ -1703,6 +1715,18 @@ describe('BuildFlow Component & API Integration Tests', () => {
       severity_filter: 'all',
       connected_incident_sources: [],
     });
+    vi.spyOn(apiClient, 'listMonitoringLogs').mockResolvedValue({
+      items: [],
+      total: 0,
+      time_range: '24h',
+      environment: 'all',
+    });
+    vi.spyOn(apiClient, 'listMonitoringTraces').mockResolvedValue({
+      items: [],
+      total: 0,
+      time_range: '24h',
+      environment: 'all',
+    });
     vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
       project_id: 1,
       project_name: 'NovaMart E-Commerce',
@@ -1868,6 +1892,18 @@ describe('BuildFlow Component & API Integration Tests', () => {
       severity_filter: 'all',
       connected_incident_sources: [sentryConn],
     });
+    vi.spyOn(apiClient, 'listMonitoringLogs').mockResolvedValue({
+      items: [],
+      total: 0,
+      time_range: '24h',
+      environment: 'all',
+    });
+    vi.spyOn(apiClient, 'listMonitoringTraces').mockResolvedValue({
+      items: [],
+      total: 0,
+      time_range: '24h',
+      environment: 'all',
+    });
     vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
       project_id: 1,
       project_name: 'NovaMart E-Commerce',
@@ -1910,6 +1946,151 @@ describe('BuildFlow Component & API Integration Tests', () => {
 
     await user.click(screen.getByRole('button', { name: /Create Task/i }));
     await waitFor(() => expect(taskSpy).toHaveBeenCalledWith(1, 33));
+  });
+
+  it('MonitoringPage Logs & Traces tab expands span waterfall and filters logs by trace ID', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'getProjectDetail').mockResolvedValue(sampleProjectDetail);
+    vi.spyOn(apiClient, 'getMonitoringCapabilities').mockResolvedValue({
+      providers: [],
+      otlp_protocols: {
+        otlp_http_json: { supported: true, content_type: 'application/json', notes: '' },
+        otlp_http_protobuf: { supported: false, content_type: 'application/x-protobuf', notes: '' },
+        otlp_grpc: { supported: false, content_type: 'application/grpc', notes: '' },
+      },
+      retention_policy: {
+        max_log_entries_per_project: 500,
+        max_traces_per_project: 200,
+        max_metric_points_per_series: 1000,
+        retention_days_default: 30,
+        clock_skew_tolerance_seconds: 120,
+      },
+      security: {
+        rate_limiter: 'shared_db_sliding_window',
+        grafana_access_mode: 'server_side_proxy_only',
+        dedicated_encryption_key: true,
+        secret_storage_note: 'Encrypted.',
+      },
+    });
+    vi.spyOn(apiClient, 'listMonitoringConnections').mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(apiClient, 'listMonitoringDeployments').mockResolvedValue({
+      items: [],
+      total: 0,
+      time_range: '24h',
+      environment: 'all',
+      provider: 'all',
+      connected_deploy_sources: [],
+    });
+    vi.spyOn(apiClient, 'listMonitoringIncidents').mockResolvedValue({
+      items: [],
+      total: 0,
+      open_count: 0,
+      time_range: '24h',
+      environment: 'all',
+      status_filter: 'all',
+      severity_filter: 'all',
+      connected_incident_sources: [],
+    });
+    vi.spyOn(apiClient, 'listMonitoringTraces').mockResolvedValue({
+      items: [
+        {
+          id: 5,
+          provider_code: 'opentelemetry',
+          environment: 'prod',
+          service_name: 'alpha-api',
+          trace_id: '4bf92f3577b34da6a3ce929d0e0e4736',
+          root_span_name: 'GET /api/v1/orders',
+          http_method: 'GET',
+          http_route: '/api/v1/orders',
+          http_status: 500,
+          duration_ms: 180,
+          db_duration_ms: 55,
+          span_count: 2,
+          is_error: true,
+          is_sampled: true,
+          sample_rate: 0.25,
+          spans: [
+            {
+              span_id: 's1',
+              parent_span_id: null,
+              name: 'GET /api/v1/orders',
+              duration_ms: 180,
+              is_error: true,
+              is_db: false,
+              attributes: {},
+            },
+            {
+              span_id: 's2',
+              parent_span_id: 's1',
+              name: 'SELECT orders',
+              duration_ms: 55,
+              is_error: false,
+              is_db: true,
+              attributes: {},
+            },
+          ],
+          started_at: '2026-12-22T10:00:00Z',
+        },
+      ],
+      total: 1,
+      time_range: '24h',
+      environment: 'all',
+    });
+    vi.spyOn(apiClient, 'listMonitoringLogs').mockResolvedValue({
+      items: [
+        {
+          id: 1,
+          provider_code: 'opentelemetry',
+          environment: 'prod',
+          service_name: 'alpha-api',
+          level: 'error',
+          message: 'Auth failed for Bearer [REDACTED]',
+          trace_id: '4bf92f3577b34da6a3ce929d0e0e4736',
+          attributes: {},
+          logged_at: '2026-12-22T10:00:01Z',
+        },
+      ],
+      total: 1,
+      time_range: '24h',
+      environment: 'all',
+    });
+    vi.spyOn(apiClient, 'getMonitoringOverview').mockResolvedValue({
+      project_id: 1,
+      project_name: 'NovaMart E-Commerce',
+      time_range: '24h',
+      environment: 'all',
+      health_status: 'healthy',
+      connected_count: 0,
+      connections: [],
+      metrics: {},
+      latest_deployment: null,
+      open_incidents_count: 0,
+      recent_correlations: [],
+      clock_skew_tolerance_seconds: 120,
+      retention_policy: {
+        max_logs: 500,
+        max_traces: 200,
+        max_metric_points_per_series: 1000,
+        retention_days: 30,
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/projects/1/monitoring']}>
+        <Routes>
+          <Route path="/projects/:projectId/monitoring" element={<MonitoringPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await user.click(await screen.findByRole('tab', { name: /Logs & Traces \(2\)/i }));
+    expect(screen.getByText(/GET \/api\/v1\/orders/)).toBeInTheDocument();
+    expect(screen.getByText('sampled 25%')).toBeInTheDocument();
+    await user.click(screen.getByText(/GET \/api\/v1\/orders/));
+    expect(screen.getByText('[DB] SELECT orders')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'View logs' }));
+    expect(await screen.findByText('Auth failed for Bearer [REDACTED]')).toBeInTheDocument();
   });
 });
 
